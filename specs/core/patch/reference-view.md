@@ -91,6 +91,7 @@ pub struct ReferenceViewOptions {      // impl Default: the values below
     pub cell_deficit_band: f64, pub cell_deficit_scale: f64,
     pub coverage_band: f64, pub coverage_scale: f64,
     pub clipped_band: f64, pub clipped_scale: f64,
+    pub clipped_ceiling: f64,           // the clipped share past which P stops growing
     pub min_coverage: f64,              // the hard limit
     pub unread_radius: f64,             // r where no view has a radius
 }
@@ -393,7 +394,8 @@ T = 1 + k · tan θ
   the pick is made from ([§ "Hard limits"](#hard-limits)), and `k` its weight,
   `angle_weight` ([§ "The angle factor"](#the-angle-factor)).
 - `A`, `K`, `C` and `P` are the penalties for agreement, the ninths, coverage
-  and clipping ([§ "The penalties"](#the-penalties)), each `1` inside its band.
+  and clipping ([§ "The penalties"](#the-penalties)), each `1` inside its band;
+  `P` stops growing at a ceiling.
 
 A tie on the cost goes to the smaller semi-minor axis, a missing one counting
 as infinite, and then to the earlier view.
@@ -565,7 +567,26 @@ slightly past a band is slightly worse rather than out.
 | `A`, agreement | the shortfall of the view's pair ZNCC below the best pair ZNCC among the views the pick is made from |
 | `K`, the ninths | the cell deficit |
 | `C`, coverage | the shortfall of the coverage below `coverage_band`, with a band of `0` |
-| `P`, clipping | the clipped share |
+| `P`, clipping | the clipped share, read no higher than `clipped_ceiling` |
+
+**The clipping penalty stops growing at a ceiling.** It reads the clipped
+share no higher than `clipped_ceiling`, `0.15`, where the penalty is `3`, so
+clipping makes a view count as at most three times as blurry. The clipped
+share counts a pixel with any one of its channels at a limit, and a strongly
+coloured surface puts one channel at a limit over much of a tile while the
+other channels hold the texture the radius reads: green foliage and coloured
+ink read `0` in blue, and a bright yellow `255` in red. Over small shares the
+share still tells views apart: of two views of foliage, the darker exposure
+has more of its blue at `0` and agrees less with the other views. A large
+share is a property of the surface rather than of the view. Without the
+ceiling, a view facing a strongly coloured label with 43% of its pixels
+clipped counts 8.6 times as blurry, against an angle factor of `1.69` for a
+view 70° off the label's normal, so the oblique view is picked unless its
+radius is more than 5.3 times the facing view's. With the ceiling, the
+facing view is picked wherever the oblique view's radius is at least `1.85`
+times its own (`3 · 1.04 / 1.69`). Where the ceiling lies, and the other
+changes to the penalty that were measured, are in
+[§ "The ceiling on the clipping penalty"](#the-ceiling-on-the-clipping-penalty).
 
 **A sharp view is not penalised for detail the others lack.** A sharp view
 correlates worse with blurrier views, since its detail is missing from them.
@@ -670,6 +691,7 @@ procedure run again against the second review proposes no change to any value
 | `coverage_scale` | `0.03` | A view covering `0.96` of its tile counts as twice as blurry, and one at the floor of `0.9` four times. Measured: no hand pick turns on it, from `0.003` to `0.3`. |
 | `clipped_band` | `0.05` | A clipped region holds neither texture nor its true colour. Measured: below `0.05` the hand picks lose (`0`: 25 exact and 66 lenient of 77, against 29 and 68); above it they hardly change. 95 of the 679 pool tracks have an eligible view clipped past `0.05`. |
 | `clipped_scale` | `0.05` | A view with a tenth of its pixels clipped counts as twice as blurry. Measured: below `0.03` one exact match is lost; from `0.03` to `0.5` the hand picks change by at most one. |
+| `clipped_ceiling` | `0.15` | The clipped share past which the clipping penalty stops growing, where it is `3`: a larger share is read on strongly coloured surfaces, whose one channel sits at a limit while the others hold the texture ([§ "The penalties"](#the-penalties)). Measured after the other parameters: past a share of `0.15`, turning a view down for its clipped share no longer picks a view that agrees better with the others; no hand pick changes for any ceiling from `0.1` to `1`; and the pool and ground-truth picks `0.15` changes agree with the other views at least as well, where the two kerry_park picks a lower ceiling changes align the other views worse ([§ "The ceiling on the clipping penalty"](#the-ceiling-on-the-clipping-penalty)). |
 | `min_coverage` | `0.9` | The hard limit ([§ "Hard limits"](#hard-limits)). Set by decision. |
 | `unread_radius` | `1` grid px | The radius every view takes where no view has one. The per-dataset medians of the stored bitmap's radius run from 0.40 to 1.06 grid px ([§ "Cost of the stored bitmap"](#cost-of-the-stored-bitmap)). Not measured: no eligible view of the 679 pool tracks lacks a radius, so no track reads it. |
 
@@ -1096,6 +1118,93 @@ removed observations of its test.
 cell's ellipse in the same call as the whole tile's
 (`zncc_self_similarity_parts`), so the check only reads the cells' minor
 axes and each tile's `R²` flags of samples on the photograph.
+
+#### The ceiling on the clipping penalty
+
+The ceiling was measured on 2026-12-06 with section 12 of `analyze.py`, on
+readings taken with the harness on the build of that day, before the ceiling
+existed. The 30-frame Christmas-tree subset (`xmas`,
+[README](../../../scripts/reference_view/README.md)) was not to hand, so its
+seven review cases are not measured:
+67 cases are scored against the second review and 70 against the first, and
+the pool holds 540 tracks. On these the rule without a ceiling matches 63 /
+67 / 66 (exact / lenient / lenient within 10°) against the second review and
+26 / 63 / 57 against the first. The same readings were taken, with
+`measure.py --all --blur-matched --localize`, of every point of three or more
+observations of copies of the four checked-in datasets: seoul_bull v02 (253
+tracks), kerry_park v02 (376), dino_dog_toy v01 (1,232) and seattle_backyard
+v01 (275). Of their alignment errors only kerry_park's are read: `measure.py`
+projects the point through each image's shared camera, and the per-image
+camera adjustments of the other three files move their projections.
+
+**Where the share stops telling views apart.** Over the tracks whose pick the
+penalty with no ceiling changes against no penalty at all, the view it turns
+down is binned by its clipped share, and the penalty's pick is compared with
+it on their pair ZNCC with the other views (blur-matched where read):
+
+| Share of the view turned down | Pool and ground truths: tracks, penalty's pick agrees better / worse | The four datasets |
+|---|---|---|
+| `0.05` to `0.10` | 26: 17 / 9 | 91: 70 / 19 |
+| `0.10` to `0.15` | 18: 8 / 8 | 40: 23 / 14 |
+| `0.15` to `0.20` | 10: 3 / 7 | 14: 7 / 7 |
+| `0.20` to `0.50` | 9: 5 / 4 | 4: 2 / 2 |
+
+Up to `0.10` the penalty's pick agrees better on 87 of 117 tracks; from
+`0.10` to `0.15` it agrees better on the four datasets (23 against 14) and
+as often as worse on the pool; past `0.15` it agrees better on 17 tracks and
+worse on 20. The ceiling is placed there.
+
+**The ceilings swept.** No hand pick changes from `0.1` to `1`. Against no
+ceiling:
+
+| Ceiling | Pool picks changed, agreeing better / worse | Ground-truth picks changed | The four datasets' picks changed |
+|---|---|---|---|
+| `0.10` | 14: 9 / 5 | 3 | dino 6, kerry_park 2, seattle_backyard 4 |
+| `0.125` | 8: 4 / 4 | 3 | dino 3, kerry_park 2 |
+| **`0.15`** | **8: 4 / 4** | **1** | **dino 1** |
+| `0.175` | 5: 2 / 3 | 1 | none |
+| `0.20` | 4: 1 / 3 | 1 | none |
+| `0.25` | 2: 0 / 2 | 1 | none |
+| `0.30` to `1` | none | none | none |
+
+At `0.15` the pool picks it changes agree with the other views a little
+better on average (pair ZNCC 0.932 against 0.925); the one ground-truth pick
+it changes agrees better and aligns the other views closer (1.02 px to
+0.82 px); and the one dino_dog_toy pick it changes moves from a view at 60° to
+one at 38° with nearly the same radius (0.69 grid px against 0.67) and the
+track's highest pair ZNCC (0.873 against 0.850). At `0.10` and `0.125` the
+two kerry_park picks that change align the other views worse (0.18 px to
+0.29 px). A ceiling of `0.25` or more changes no pick on any of the four
+datasets but still lets the penalty reach `5`, so the label's facing view
+needs an oblique radius over three times its own.
+
+**The changes not made.** Each was measured on the same readings:
+
+- **Counting a pixel only when every channel is at a limit**, or only at
+  the same limit, or when two channels are: on all of this data the penalty
+  then almost never applies (25 of the 5,495 rows of the review cases and
+  the pool past the band, against 740 counting any channel, and none of the
+  ground truths' 4,980, against 298), so it behaves as no penalty at all. Three hand picks
+  are lost to views neither review saw (60 / 67 / 65 against the second
+  review, 25 / 63 / 57 against the first), among them kerry_park point 192,
+  where the view turned down is the brighter exposure, with the sky's blue at
+  `255`; and 76 of seattle_backyard's 275 picks change, 57 of them to a
+  darker view of its foliage, agreeing worse on 60 and better on 14.
+- **Counting a channel at `0` only when every channel is**, a channel at
+  `255` as before: the hand picks are kept, but the seattle_backyard picks
+  change as above, since its clipped pixels are blue at `0`.
+- **A wider scale**: `clipped_scale` `0.1` keeps the hand picks but changes
+  21 seattle_backyard picks, agreeing worse on 15; `0.2` and `0.5` lose a
+  hand pick. A wider scale weakens the penalty over the small shares where it
+  helps, and still grows without bound.
+
+**Where the ceiling does not decide.** With the ceiling, a facing view clipped
+past `0.15` is picked over a view at 70° only where the oblique view's radius
+is at least 1.85 times its own, with the other terms equal. A 70° view sees
+detail along its tilt at a third of the facing view's resolution, so on
+detail its photograph resolves only facing it, the facing view wins; on a
+coarse print, both views read the same radius and the oblique view is still
+picked.
 
 ### Why the agreement is read plain
 
@@ -1583,13 +1692,19 @@ cap along one axis only, holds texture; and that a cell is on the photograph
 only with every sample on it; the clipped share of a tile rendered through a
 fisheye camera, against a count of every pixel centre inside the polygon of its
 border samples projected one at a time, and of a tile cut by the photograph's
-edge. On constructed readings it checks the rule: a view at 20° with a radius
+edge. On two synthetic photographs of a label printed in yellow and dark red,
+every pixel with blue at `0`, it checks that the view 9° off the label, whose
+clipped share is `1` and whose clipping penalty holds at the ceiling, is
+picked over the view 70° off it through glare, whose share is `0`; with no
+ceiling the oblique view is picked. On constructed readings it checks the rule: a view at 20° with a radius
 of 0.62 grid px picked over one at 55° with 0.60, and the sharper one picked
 with an angle weight of `0`; the readings of seoul_bull point 10, the view at
 19° with a radius of 1.584 grid px picked over the one at 29° with 1.572; the
 angle factor `1` facing the patch and at a negative angle, growing with
 `tan θ`, and making the same trade-off on a sharp track as on a blurry one;
-each penalty `1` inside its band and growing at its scale past it; the step
+each penalty `1` inside its band and growing at its scale past it; the
+clipping penalty holding at its value at the ceiling for shares past it, and
+`1` everywhere with the ceiling at the band; the step
 on a radius at the cap: a capped view losing to an uncapped one at 2.95 grid
 px with the other factors equal, and to one at 25° that it beats with no
 step, the step its costliest term; a capped view still picked over an

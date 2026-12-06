@@ -38,12 +38,14 @@ pub struct ReferenceReadings {
 
 /// The rule's parameters: the weight of its angle factor, the step on a
 /// radius read at the cap, the band and scale of each soft penalty, the
-/// coverage floor and the radius it uses where no view has one.
+/// clipped share past which the clipping penalty stops growing, the coverage
+/// floor and the radius it uses where no view has one.
 ///
 /// Each soft penalty is a hinge `1 + max(0, x − band) / scale`, `1` inside
 /// its band and `2` at one scale past it, so a scale is the excess at which a
-/// view counts as twice as blurry. The defaults were measured against hand
-/// picks of the reference view and on two ground truths
+/// view counts as twice as blurry. The clipping penalty reads the clipped
+/// share no higher than [`Self::clipped_ceiling`]. The defaults were
+/// measured against hand picks of the reference view and on two ground truths
 /// (`specs/core/patch/reference-view.md` § "How the values were measured"),
 /// except [`Self::min_coverage`], which is set by decision, and
 /// [`Self::capped_radius_factor`], whose value the measurements do not
@@ -77,6 +79,10 @@ pub struct ReferenceViewOptions {
     pub clipped_band: f64,
     /// The clipping penalty's scale. Default `0.05`.
     pub clipped_scale: f64,
+    /// The clipped share past which the clipping penalty stops growing: a
+    /// share above it counts as this share. Default `0.15`, where the
+    /// penalty is `3` at the default band and scale.
+    pub clipped_ceiling: f64,
     /// The hard limit on coverage: a view whose tile has less of its samples
     /// on the photograph is never the reference. Default `0.9`.
     pub min_coverage: f64,
@@ -98,6 +104,7 @@ impl Default for ReferenceViewOptions {
             coverage_scale: 0.03,
             clipped_band: 0.05,
             clipped_scale: 0.05,
+            clipped_ceiling: 0.15,
             min_coverage: 0.9,
             unread_radius: 1.0,
         }
@@ -334,7 +341,7 @@ fn largest(values: impl Iterator<Item = f64>) -> Option<f64> {
 /// otherwise; `T = 1 + k · tan θ` is the angle factor
 /// ([`ReferenceViewOptions::angle_factor`]); `A`, `K`, `C` and `P` are hinges on the shortfall of the pair ZNCC below the best
 /// one, the cell deficit, the shortfall of the coverage below its band, and
-/// the clipped share.
+/// the clipped share up to [`ReferenceViewOptions::clipped_ceiling`].
 ///
 /// - **Hard limits.** A view with no coverage reading (no tile), a coverage
 ///   under [`ReferenceViewOptions::min_coverage`] or a viewing angle of `90°`
@@ -439,7 +446,11 @@ pub fn choose_reference_view(
             hinge(options.coverage_band - cov, 0.0, options.coverage_scale)
         });
         let clipped = finite(v.clipped_share).map_or(1.0, |s| {
-            hinge(s, options.clipped_band, options.clipped_scale)
+            hinge(
+                s.min(options.clipped_ceiling),
+                options.clipped_band,
+                options.clipped_scale,
+            )
         });
         ReferenceCost {
             radius,

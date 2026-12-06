@@ -396,6 +396,10 @@ fn the_reference_cell_names_the_cost_and_the_term_that_adds_most_to_it() {
         "{hover}"
     );
     assert!(hover.contains("Clipped 0.4%"), "{hover}");
+    assert!(
+        hover.contains("plus 1 for every 5% more, up to 15%."),
+        "{hover}"
+    );
     assert!(hover.contains("   90   80    -"), "{hover}");
 
     for (term, word, why) in [

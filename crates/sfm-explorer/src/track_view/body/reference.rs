@@ -493,10 +493,11 @@ fn decision_lines(standing: ReferenceStanding, m: &TrackMeasurement) -> Vec<Stri
             ));
             lines.push(format!(
                 "Clipped \u{d7}{:.2}: 1 up to {:.0}% of the photograph, plus 1 for every {:.0}% \
-                 more.",
+                 more, up to {:.0}%.",
                 cost.clipped,
                 100.0 * options.clipped_band,
-                100.0 * options.clipped_scale
+                100.0 * options.clipped_scale,
+                100.0 * options.clipped_ceiling
             ));
         }
     }

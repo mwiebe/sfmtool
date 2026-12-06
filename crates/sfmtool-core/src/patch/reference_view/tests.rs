@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nalgebra::{Point3, Vector3};
+use nalgebra::{Matrix3, Point3, Vector3};
 use ndarray::Array3;
 
 use super::*;
@@ -13,7 +13,9 @@ use crate::camera::{CameraIntrinsics, CameraModel, TiledPhotograph};
 use crate::geometry::RigidTransform;
 use crate::patch::cloud::OrientedPatch;
 use crate::patch::normal_refine::{viewing_angle, ProjectedImage};
+use crate::patch::stored_bitmap::render_reference;
 use crate::progress::Progress;
+use crate::RotQuaternion;
 
 // ---- The viewing angle -----------------------------------------------------
 
@@ -540,6 +542,166 @@ fn the_clipped_share_of_a_tile_cut_by_the_photograph_s_edge_is_read_inside_the_p
     assert!(share > 0.1 && share < 0.9, "{share}");
 }
 
+/// A camera at `center` looking at `target`, with world `+y` up in its
+/// photograph.
+fn looking_at(center: Point3<f64>, target: Point3<f64>) -> RigidTransform {
+    // The camera looks down its own -z.
+    let z = (center - target).normalize();
+    let x = Vector3::y().cross(&z).normalize();
+    let y = z.cross(&x);
+    let r = Matrix3::from_rows(&[x.transpose(), y.transpose(), z.transpose()]);
+    RigidTransform::new(RotQuaternion::from_rotation_matrix(r), -(r * center.coords))
+}
+
+/// The RGB photograph `camera` at `pose` takes of the plane `z = 4` painted
+/// with `paint(X, Y)`, mid grey where a ray misses the plane. Each pixel
+/// averages a 4 × 4 grid of rays through it, and the image is then blurred by
+/// a 3 × 3 binomial kernel, about the blur of a lens: a view sees detail on
+/// the plane only as finely as its pixels resolve it.
+fn colour_photograph(
+    camera: &CameraIntrinsics,
+    pose: &RigidTransform,
+    paint: impl Fn(f64, f64) -> [u8; 3],
+) -> TiledPhotograph {
+    let world_from_cam = pose.rotation.to_rotation_matrix().transpose();
+    let c = pose.inverse_translation_origin();
+    let (w, h) = (camera.width as usize, camera.height as usize);
+    let mut sharp = vec![0.0f64; w * h * 3];
+    for v in 0..h {
+        for u in 0..w {
+            for k in 0..16 {
+                let x = u as f64 + (f64::from(k % 4) + 0.5) / 4.0;
+                let y = v as f64 + (f64::from(k / 4) + 0.5) / 4.0;
+                let d = world_from_cam * Vector3::from(camera.pixel_to_ray(x, y));
+                let rgb = if d.z > 1e-9 {
+                    let s = (4.0 - c.z) / d.z;
+                    paint(c.x + s * d.x, c.y + s * d.y)
+                } else {
+                    [128; 3]
+                };
+                for (ch, value) in rgb.iter().enumerate() {
+                    sharp[(v * w + u) * 3 + ch] += f64::from(*value) / 16.0;
+                }
+            }
+        }
+    }
+    let weight = [1.0, 2.0, 1.0];
+    let mut data = vec![0u8; w * h * 3];
+    for v in 0..h {
+        for u in 0..w {
+            for ch in 0..3 {
+                let mut sum = 0.0;
+                for (dv, wv) in weight.iter().enumerate() {
+                    for (du, wu) in weight.iter().enumerate() {
+                        let y = (v + dv).saturating_sub(1).min(h - 1);
+                        let x = (u + du).saturating_sub(1).min(w - 1);
+                        sum += wv * wu * sharp[(y * w + x) * 3 + ch];
+                    }
+                }
+                data[(v * w + u) * 3 + ch] = (sum / 16.0).round() as u8;
+            }
+        }
+    }
+    let image = ImageU8::new(camera.width, camera.height, 3, data);
+    TiledPhotograph::cut(
+        &ImageU8Pyramid::build(&image, 4),
+        crate::camera::PHOTOGRAPH_TILE_SIZE,
+    )
+}
+
+#[test]
+fn a_view_facing_a_saturated_colour_label_beats_an_oblique_one() {
+    // A flat label printed in two inks on the plane z = 4, yellow
+    // (255, 200, 0) and dark red (120, 0, 0), as fine print: every pixel of
+    // the photograph facing it has blue at 0, and the yellow has red at 255,
+    // the way a camera records strongly coloured ink. One view sees it 9° off
+    // its normal; the other sees it 70° off, through glare that lifts every
+    // channel off its limits, and resolves the print only a third as finely
+    // along its tilt. The facing view holds the label's detail in red and
+    // green and is the better reference. Its clipped share is 1, which the
+    // clipping penalty without a ceiling makes a factor of 20, against the
+    // oblique view's angle factor of 1.69.
+    let print =
+        |x: f64, y: f64| (60.0 * x + 24.0 * y).sin() + (42.0 * x - 54.0 * y + 1.0).sin() > 0.0;
+    let label = move |x: f64, y: f64| {
+        if print(x, y) {
+            [255, 200, 0]
+        } else {
+            [120, 0, 0]
+        }
+    };
+    let glare = move |x: f64, y: f64| label(x, y).map(|c| (f64::from(c) * 0.85 + 20.0) as u8);
+    let camera = CameraIntrinsics {
+        model: CameraModel::Pinhole {
+            focal_length_x: 200.0,
+            focal_length_y: 200.0,
+            principal_point_x: 64.0,
+            principal_point_y: 64.0,
+        },
+        width: 128,
+        height: 128,
+        rolling_shutter: None,
+    };
+    let centre = Point3::new(0.0, 0.0, 4.0);
+    let at_angle = |deg: f64| {
+        let a = deg.to_radians();
+        looking_at(centre + 3.0 * Vector3::new(a.sin(), 0.0, -a.cos()), centre)
+    };
+    let poses = [at_angle(9.0), at_angle(70.0)];
+    let sources = [
+        colour_photograph(&camera, &poses[0], label),
+        colour_photograph(&camera, &poses[1], glare),
+    ];
+    let views: Vec<ProjectedImage<'_>> = poses
+        .iter()
+        .zip(&sources)
+        .map(|(pose, source)| ProjectedImage {
+            camera: &camera,
+            cam_from_world: pose,
+            source,
+        })
+        .collect();
+    let patch =
+        OrientedPatch::from_center_normal(centre, -Vector3::z(), Vector3::y(), [0.25, 0.25]);
+    let options = ReferenceViewOptions::default();
+    let render = render_reference(
+        &patch,
+        &views,
+        &mut [0u32, 1]
+            .iter()
+            .map(|&v| {
+                (
+                    v,
+                    crate::camera::sampler::test_regions(views[v as usize].source),
+                )
+            })
+            .collect::<Vec<_>>(),
+        &[None, None],
+        |_| None,
+        24,
+        SamplerChoice::per_view(),
+        &options,
+        &Progress::none(),
+    )
+    .unwrap();
+    let readings = &render.reading.readings;
+    let angle = |i: usize| readings[i].viewing_angle_deg.unwrap();
+    assert!(
+        (angle(0) - 9.0).abs() < 0.5 && (angle(1) - 70.0).abs() < 0.5,
+        "{readings:?}"
+    );
+    // Blue is at 0 under the whole of the facing view's tile; the glare
+    // leaves the oblique view's pixels off every limit.
+    assert_eq!(readings[0].clipped_share, Some(1.0), "{readings:?}");
+    assert_eq!(readings[1].clipped_share, Some(0.0), "{readings:?}");
+    let costs = &render.reading.choice.costs;
+    let cost = |i: usize| costs[i].as_ref().unwrap();
+    // The facing view's clipping penalty holds at its ceiling.
+    assert!(close(cost(0).clipped, 3.0), "{costs:?}");
+    assert_eq!(cost(1).clipped, 1.0, "{costs:?}");
+    assert_eq!(render.reading.choice.reference, Some(0), "{costs:?}");
+}
+
 // ---- The cell check -----------------------------------------------------------
 
 /// A one-channel tile of side 24 whose sample at `(row, col)` is `value`,
@@ -949,6 +1111,36 @@ fn each_penalty_is_one_inside_its_band_and_grows_at_its_scale_past_it() {
         choice.standing(2).unwrap().cost_ratio().unwrap(),
         2.0
     ));
+}
+
+#[test]
+fn the_clipping_penalty_stops_growing_at_its_ceiling() {
+    let options = ReferenceViewOptions::default();
+    let at_ceiling = 1.0 + (options.clipped_ceiling - options.clipped_band) / options.clipped_scale;
+    assert!(close(at_ceiling, 3.0));
+    let mut views = vec![good(0.9, 0.5); 5];
+    let below = 0.5 * (options.clipped_band + options.clipped_ceiling);
+    views[1].clipped_share = Some(below);
+    views[2].clipped_share = Some(options.clipped_ceiling);
+    views[3].clipped_share = Some(0.43);
+    views[4].clipped_share = Some(1.0);
+    let choice = choose(&views);
+    let c = |i| cost_of(&choice, i);
+    // Up to the ceiling the penalty grows at its scale; past it, it holds.
+    assert!(close(
+        c(1).clipped,
+        1.0 + (below - options.clipped_band) / options.clipped_scale
+    ));
+    assert!(close(c(2).clipped, at_ceiling));
+    assert!(close(c(3).clipped, at_ceiling));
+    assert!(close(c(4).clipped, at_ceiling));
+    // A ceiling at or under the band leaves the penalty at 1.
+    let flat = ReferenceViewOptions {
+        clipped_ceiling: options.clipped_band,
+        ..options
+    };
+    let choice = choose_reference_view(&views, &flat);
+    assert!((1..5).all(|i| cost_of(&choice, i).clipped == 1.0));
 }
 
 #[test]
