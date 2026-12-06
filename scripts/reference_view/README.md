@@ -93,7 +93,13 @@ parameters over a copy of the rule written in Python.
   photograph) leaves unjudged, the cell deficits recomputed with each, with
   none and with the cells of no texture also left out of the typical
   agreement, the hand-pick, pool and ground-truth picks of each, and the
-  cells of `cell_survey.json` by the cause named. `--capped-radius-factor`
+  cells of `cell_survey.json` by the cause named. Its section 12 reads the
+  ceiling on the clipping penalty, `clipped_ceiling`: over the pool and the
+  ground truths, the tracks whose pick the penalty with no ceiling changes,
+  binned by the clipped share of the view it turns down, with how often its
+  pick agrees better with the other views, and per ceiling the hand-pick
+  counts and the pool and ground-truth picks that change against no
+  ceiling. `--capped-radius-factor`
   replaces that
   parameter's starting value for sections 2 to 10 (section 1 always checks
   the Rust rule's defaults).
@@ -142,6 +148,13 @@ cell check leaves those cells out; the counts against the first review are
 section 5 of a run with `--first-review`. The thresholds of the test for no
 texture other than the cap, compared there, were run with the same
 computation and another cut-off on `cell_axes`.
+
+The tables of reference-view.md § "The ceiling on the clipping penalty" are
+section 12 of a run with the defaults and no flag (2026-12-06), on readings
+of every dataset but `xmas`, whose subset was no longer kept, so 67 cases are
+scored; the columns for the four checked-in datasets come from
+`measure.py <name> --sfmr <name>=<copy of the dataset's .sfmr> --all
+--blur-matched --localize` on each, read by the same computation.
 
 The readings do not depend on the rule, but section 1's check reads the
 rule's costs and terms, so it needs a build whose rule is the one `analyze.py`

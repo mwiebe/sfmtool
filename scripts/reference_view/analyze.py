@@ -52,6 +52,12 @@ Reads ``measure.py``'s output in ``<dir>`` and prints:
     texture also left out of the typical agreement; the pool and hand-pick
     picks and the ground-truth alignment each gives; and the cells of the
     maintainer's survey (``cell_survey.json``) by the cause named.
+12. The ceiling on the clipping penalty (``clipped_ceiling``): over the pool
+    and the ground truths, the tracks whose pick the penalty with no ceiling
+    changes, binned by the clipped share of the view it turns down, with how
+    often its pick agrees better with the other views; then per ceiling the
+    hand-pick counts and the pool and ground-truth picks that change against
+    no ceiling.
 
 The starting values are ``ReferenceViewOptions``' defaults, with
 ``--capped-radius-factor`` in place of the default ``capped_radius_factor``
@@ -115,6 +121,7 @@ class Options:
     coverage_scale: float = 0.03
     clipped_band: float = 0.05
     clipped_scale: float = 0.05
+    clipped_ceiling: float = 0.15
     min_coverage: float = 0.9
     unread_radius: float = 1.0
 
@@ -207,6 +214,7 @@ SWEEP = {
     ],
     "clipped_band": [0.0, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15],
     "clipped_scale": [0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5],
+    "clipped_ceiling": [0.1, 0.125, 0.15, 0.175, 0.2, 0.25, 0.3, 0.5, 1.0],
     "unread_radius": [0.5, 0.75, 1.0, 1.25, 1.5, 2.0],
 }
 
@@ -380,7 +388,11 @@ def choose(rows, resolution, o: Options, pair_key="pair_zncc", form=None):
             else _hinge(o.coverage_band - v["coverage"], 0.0, o.coverage_scale)
         )
         k = _finite(v["clipped_share"])
-        clipped = 1.0 if k is None else _hinge(k, o.clipped_band, o.clipped_scale)
+        clipped = (
+            1.0
+            if k is None
+            else _hinge(min(k, o.clipped_ceiling), o.clipped_band, o.clipped_scale)
+        )
         costs.append(
             dict(
                 radius=radius,
@@ -1188,8 +1200,88 @@ def main() -> None:
     out("11. The cells the cell check judges")
     cell_exclusions(tracks, gt, cases, tune, held, bound, out)
 
+    out()
+    out("12. The ceiling on the clipping penalty, clipped_ceiling")
+    clipped_ceiling(tracks, gt, cases, bound, out)
+
     if args.out:
         Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# The bins of the clipped share section 12 counts the penalty's picks in.
+CLIPPED_BINS = [0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1.0]
+
+
+def clipped_ceiling(tracks, gt, cases, bound, out):
+    """Section 12: where turning a view down for its clipped share stops
+    choosing a view that agrees better with the others.
+
+    First, over the pool and the ground truths, the tracks whose pick
+    changes between no clipping penalty (a ceiling at the band) and the
+    penalty with no ceiling: binned by the clipped share of the view the
+    penalty turns down (the pick with no penalty), how often the penalty's
+    pick has the higher pair ZNCC (blur-matched where read, plain where not),
+    and the mean difference. Then, per ceiling, the hand-pick counts, the
+    pool picks that change against no ceiling with their pair ZNCC, and the
+    ground-truth picks that change with the other views' error aligned to
+    each."""
+
+    def rule(o):
+        return lambda t: choose(t.rows, t.resolution, o)[0]
+
+    unbounded = replace(START, clipped_ceiling=1.0)
+    no_penalty = replace(START, clipped_ceiling=START.clipped_band)
+    on, off = rule(unbounded), rule(no_penalty)
+
+    def agreement(t, i):
+        x = t.rows[i]
+        v = x.get("bm_or_plain")
+        return x["pair_zncc"] if v is None else v
+
+    diffs = {}
+    for t in tracks + gt:
+        a, b = on(t), off(t)
+        if a is None or b is None or a == b:
+            continue
+        share = t.rows[b]["clipped_share"] or 0.0
+        za, zb = agreement(t, a), agreement(t, b)
+        if za is not None and zb is not None:
+            diffs.setdefault(share, []).append(za - zb)
+    out(
+        "  The views the penalty with no ceiling turns down, by their clipped"
+        " share: tracks, the penalty's pick agreeing better / worse, mean difference"
+    )
+    lo = 0.0
+    for hi in CLIPPED_BINS:
+        d = [x for s, v in diffs.items() if lo < s <= hi for x in v]
+        out(
+            f"    ({lo:.2f}, {hi:.2f}]: {len(d):4d}  better {sum(x > 1e-9 for x in d):3d}"
+            f"  worse {sum(x < -1e-9 for x in d):3d}"
+            f"  mean {np.mean(d) if d else float('nan'):+.3f}"
+        )
+        lo = hi
+    out("  Per ceiling: hand picks (exact / lenient / within bound [unreviewed]),")
+    out("  pool and ground-truth picks changed against no ceiling")
+    base = rule(unbounded)
+    for v in SWEEP["clipped_ceiling"]:
+        o = replace(START, clipped_ceiling=v)
+        pick = rule(o)
+        ch, _ = changes_between(tracks, base, pick)
+        za = [agreement(t, a) for t, a, b in ch if a is not None and b is not None]
+        zb = [agreement(t, b) for t, a, b in ch if a is not None and b is not None]
+        pairs = [(x, y) for x, y in zip(za, zb) if x is not None and y is not None]
+        better = sum(y > x + 1e-9 for x, y in pairs)
+        worse = sum(y < x - 1e-9 for x, y in pairs)
+        gch, _ = changes_between(gt, base, pick)
+        ea, eb = compare_localization(gch)
+        g = f"{len(gch)}"
+        if len(ea):
+            g += f" ({ea.mean():.3f} -> {eb.mean():.3f} px)"
+        mark = " *" if v == START.clipped_ceiling else ""
+        out(
+            f"    {v:<6g} hand {fmt(score(cases, o, bound))}   pool {len(ch)}"
+            f" (agrees better {better}, worse {worse})   ground truths {g}{mark}"
+        )
 
 
 STEP_VALUES = [1.0, 1.01, 1.05, 1.1, 1.25, 1.5, 1.75, 2.0, 2.05, 2.25, 2.5]
