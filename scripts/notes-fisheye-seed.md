@@ -51,12 +51,16 @@ ray-native versions of the three primitives everything else composes:
 - `triangulate` — ray-midpoint already; feed it fisheye rays instead of
   pinhole rays (audit: current implementation builds rays from `(u,v,f)`
   inline).
-- `p3p_resect` — Lambda Twist is bearing-vector-native; check whether
+- the P3P resection — Lambda Twist is bearing-vector-native; check whether
   the native binding accepts rays directly or needs a variant that
   skips the pinhole unprojection. Same for `refine_absolute_pose`
   (trimmed iterations) — its residual must become angular.
-- `pose_refine` / `reproj_res_one` — angular residuals under the
+- the pose refinement / `reproj_res_one` — angular residuals under the
   camera context.
+
+The resection and its refinement are one script function,
+`resect_verified`, which calls core's
+`resect_pose`.
 
 **Measured scope note (2026-08-09):** the scripts' geometric core is
 already `CameraIntrinsics`-mediated — `make_cam` builds the camera
@@ -84,8 +88,8 @@ Landed: a `(model, focal)` camera context in both seed scripts, gated on
 `SFMTOOL_FISHEYE_SEED=1` **and** the confirmed both-cells verdict, with
 `make_cam` building `SIMPLE_RADIAL_FISHEYE { k1 = 0 }` at the verdict's
 equidistant focal; `exp_fast_seed` hands the context to
-`seed_camera` before finalization. The four script primitives
-(`triangulate`, `p3p_resect`, `pose_refine`, `reproj_res_one`) recover
+`seed_camera` before finalization. The three script primitives
+(`triangulate`, `resect_verified`, `reproj_res_one`) recover
 planted geometry to 1e-11 or better under that context on a synthetic
 equidistant scene with 117 observations past 90° —
 `scripts/check_fisheye_seed_primitives.py`. Pinhole byte-parity holds
