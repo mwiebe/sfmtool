@@ -59,10 +59,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from sfmtool.geometry import (
-    estimate_absolute_pose,
+    resect_pose,
     factorize_affine,
     inlier_fraction as _inlier_fraction,
-    refine_absolute_pose as _refine_absolute_pose,
     reprojection_residuals as _reprojection_residuals,
 )
 from sfmtool.reconstruction import select_point_subset_of_tracks
@@ -332,7 +331,7 @@ def timings_block():
 # central-differencing.)
 #
 # What Phase 1 buys: every geometric primitive here reaches its camera through
-# ``make_cam``, so ``triangulate``, ``p3p_resect``, ``pose_refine``,
+# ``make_cam``, so ``triangulate``, ``resect_verified``,
 # ``reproj_res_one`` and the native BA all become equidistant under the
 # context, and the native kernels behind them are model-generic including at
 # theta >= 90 deg (audited, with Rust tests).  Phase 2 replaced the
@@ -1940,17 +1939,11 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
         if cnt[j] < 12:
             break
         s = (li == j) & ~np.isnan(pts[lc, 0])
-        p3p = p3p_resect(lu[s], pts[lc[s]], f)
-        if p3p is None or int(p3p[2].sum()) < 12:
+        found = resect_verified(cam, lu[s], pts[lc[s]])
+        if found is None or found[2] < gate:
             blocked.add(j)
             continue
-        rv0, tv0, mask = p3p
-        rv, tv, _ = pose_refine(lu[s][mask], pts[lc[s]][mask], rv0, tv0, f)
-        res = reproj_res_one(cam, rv, tv, pts[lc[s]], lu[s])
-        if _inlier_fraction(res, 3.0) < gate:
-            blocked.add(j)
-            continue
-        rvec[j], tvec[j], used[j] = rv, tv, True
+        rvec[j], tvec[j], used[j] = found[0], found[1], True
         pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
     return rvec, tvec, used, pts
 
@@ -2813,52 +2806,26 @@ def _decompose_essential(e):
     return [(r1, t), (r1, -t), (r2, t), (r2, -t)]
 
 
-def p3p_resect(uv, x_pts, f0):
-    """Minimal-sample absolute pose: RANSAC P3P over 2D-3D candidates.
+def resect_verified(cam, uv, x_pts):
+    """One image's pose from its 2D-3D candidates, refined and scored.
 
-    The trimmed ``pose_refine`` needs a decent inlier fraction; an image
-    dominated by junk matches (dino img 52: ~7-10% true 2D-3D pairs from a 4x
-    physical scale gap) defeats it, while minimal 3-point sampling finds the
-    consensus routinely.  Uses the native Lambda Twist estimator
-    (specs/core/geometry/absolute-pose.md) at a 4 px threshold: a loose
-    consensus on such an image is mostly junk.  ``uv`` are full pixels and the
-    pose is canonical world->camera.  Returns (rvec, tvec, inlier mask over the
-    given observations) or None."""
-    ans = estimate_absolute_pose(
-        np.ascontiguousarray(uv),
-        np.ascontiguousarray(x_pts),
-        camera=make_cam(f0),
-        max_error_px=4.0,
-        seed=0,
-    )
-    if ans is None:
-        return None
-    q = np.asarray(ans["quaternion_wxyz"])
-    rv = Rotation.from_quat(q[[1, 2, 3, 0]]).as_rotvec()
-    return rv, np.asarray(ans["translation"]), np.asarray(ans["inliers"], dtype=bool)
-
-
-def pose_refine(uv, x_pts, rv0, tv0, f):
-    """Pose-only resection of one image against known 3D points.
-
-    Trimmed iterations (native ``refine_absolute_pose``): five rounds that
-    refit L2 on the best-fitting 60% of the observations, then a final refit on
-    the < 3 px inliers.  A plain L2 warm-up is dragged by the junk
-    observations' leverage, and a robust loss has near-zero gradient when every
-    residual starts as a 100 px outlier; trimming from a decent init has
-    neither problem.  Canonical world->camera pose in and out.  Returns
-    (rvec, tvec, inlier fraction)."""
-    q0 = Rotation.from_rotvec(rv0).as_quat()[[3, 0, 1, 2]]
-    out = _refine_absolute_pose(
-        make_cam(f),
+    Core's ``resect_pose`` at its defaults: RANSAC P3P
+    (Lambda Twist, specs/core/geometry/absolute-pose.md) at a 4 px threshold
+    with seed 0, a consensus of at least 12, then five trimmed refinement
+    rounds on the consensus rows (keeping the best-fitting 60%) and a final
+    refit on the < 3 px inliers.  Minimal 3-point sampling finds the consensus
+    on an image dominated by junk matches (dino img 52: ~7-10% true 2D-3D
+    pairs from a 4x physical scale gap), which a trimmed refinement alone does
+    not.  ``uv`` are full pixels and ``x_pts`` finite points.  Returns
+    (rvec, tvec, share of ALL the given rows within 3 px) for the canonical
+    world->camera pose, or None when no consensus reaches 12."""
+    out = resect_pose(
+        cam,
         np.ascontiguousarray(uv, dtype=np.float64),
         np.ascontiguousarray(x_pts, dtype=np.float64),
-        q0,
-        np.ascontiguousarray(tv0, dtype=np.float64),
-        5,
-        0.6,
-        3.0,
     )
+    if out is None:
+        return None
     q = np.asarray(out["quaternion_wxyz"])
     rv = Rotation.from_quat(q[[1, 2, 3, 0]]).as_rotvec()
     return rv, np.asarray(out["translation"]), float(out["inlier_fraction"])
@@ -3086,18 +3053,12 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
         if cnt[i] < 6:
             break
         s = (obs_i == i) & ~np.isnan(pts[obs_c, 0])
-        found = None
-        p3p = p3p_resect(u[s], pts[obs_c[s]], f0)
-        if p3p is not None and int(p3p[2].sum()) >= 12:
-            rv0, tv0, mask = p3p
-            rv, tv, _ = pose_refine(u[s][mask], pts[obs_c[s]][mask], rv0, tv0, f0)
-            res = reproj_res_one(cam0, rv, tv, pts[obs_c[s]], u[s])
-            found = (_inlier_fraction(res, 3.0), rv, tv)
-        if found is None or (accepted and found[0] < 0.35 * float(np.median(accepted))):
+        found = resect_verified(cam0, u[s], pts[obs_c[s]])
+        if found is None or (accepted and found[2] < 0.35 * float(np.median(accepted))):
             blocked.add(i)
             continue
-        accepted.append(found[0])
-        rvec[i], tvec[i], posed[i] = found[1], found[2], True
+        accepted.append(found[2])
+        rvec[i], tvec[i], posed[i] = found[0], found[1], True
         # Triangulate the clusters that lack a point and now have two posed
         # views; the same call after the BA restores the points its row
         # budget left out, which come back NaN.
@@ -3190,18 +3151,13 @@ def widen(
         hit = None
         for j in pool:
             s = (obs_i == j) & valid
-            p3p = p3p_resect(u[s], pts[obs_c[s]], f0)
-            if p3p is None or int(p3p[2].sum()) < 12:
-                continue
-            rv0, tv0, mask = p3p
-            rv, tv, _ = pose_refine(u[s][mask], pts[obs_c[s]][mask], rv0, tv0, f0)
-            res = reproj_res_one(cam0, rv, tv, pts[obs_c[s]], u[s])
+            found = resect_verified(cam0, u[s], pts[obs_c[s]])
             # Relative gate (like core growth): an absolute floor rejects
             # every candidate when the probe focal is far from true and the
             # whole fit sits at a low but consistent inlier level.
-            if _inlier_fraction(res, 3.0) < gate:
+            if found is None or found[2] < gate:
                 continue
-            hit = (j, rv, tv)
+            hit = (j, found[0], found[1])
             break
         if hit is None:
             break

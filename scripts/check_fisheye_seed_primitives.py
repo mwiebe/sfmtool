@@ -3,9 +3,9 @@
 
 """Phase-1/2/3a gate for the fisheye seed (``scripts/notes-fisheye-seed.md``).
 
-Drives the seed scripts' four geometric primitives — ``triangulate``
+Drives the seed scripts' three geometric primitives — ``triangulate``
 (defined in ``seed_camera`` and re-exported by ``exp_fast_seed``) and
-``exp_fast_seed``'s ``p3p_resect``, ``pose_refine`` and ``reproj_res_one`` —
+``exp_fast_seed``'s ``resect_verified`` and ``reproj_res_one`` —
 over a synthetic equidistant scene with planted poses and points, under the fisheye camera
 context (``SFMTOOL_FISHEYE`` at zero knots, which is the equidistant map bit for
 bit -- see :func:`check_zero_knot_identity`).  The scene is deliberately built
@@ -296,7 +296,7 @@ def make_scene(cam, n_img, n_pt, shell_radius, rig_radius, theta_max_deg, poses=
     }
 
 
-def run_suite(label, model, focal, shell, rig, theta_max, min_behind):
+def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
     print(f"\n{label}  [{model} @ f = {focal:g} px]")
     # ONE camera context, in ``seed_camera``; ``exp_fast_seed`` re-exports its
     # accessors, so installing it through either module installs it for both.
@@ -313,7 +313,7 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind):
         "make_cam() with no focal falls back to the context focal",
     )
 
-    s = make_scene(cam, 6, 160, shell, rig, theta_max)
+    s = make_scene(cam, 6, n_pt, shell, rig, theta_max)
     n_obs = len(s["obs_c"])
     check(
         s["behind"] >= min_behind,
@@ -387,49 +387,64 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind):
         "triangulate takes rotation matrices as well as rotation vectors",
     )
 
-    # ── p3p_resect / pose_refine / reproj_res_one on one image ─────────────
-    img = s["n_img"] // 2
+    # ── resect_verified / reproj_res_one on one image ──────────────────────
+    # The image with the most observations: the resection needs a consensus
+    # of 12 among the rows left alone below.
+    img = int(np.argmax(np.bincount(s["obs_i"], minlength=s["n_img"])))
     sel = s["obs_i"] == img
     uv_i = np.ascontiguousarray(s["u"][sel])
     x_i = np.ascontiguousarray(s["pts"][s["obs_c"][sel]])
     rv_true = Rotation.from_matrix(s["rot"][img]).as_rotvec()
     tv_true = s["trans"][img]
 
-    ans = F.p3p_resect(uv_i, x_i, focal)
-    if ans is None:
-        check(False, "p3p_resect finds a consensus")
-    else:
-        rv, tv, inl = ans
+    def pose_error(rv, tv):
         d_rot = np.degrees(
             (Rotation.from_rotvec(rv).inv() * Rotation.from_rotvec(rv_true)).magnitude()
         )
+        return d_rot, float(np.linalg.norm(tv - tv_true))
+
+    ans = F.resect_verified(cam, uv_i, x_i)
+    if ans is None:
+        check(False, "resect_verified finds a consensus")
+    else:
+        rv, tv, frac = ans
+        d_rot, d_t = pose_error(rv, tv)
         check(
-            d_rot < 1e-4 and np.linalg.norm(tv - tv_true) < 1e-4,
-            "p3p_resect recovers the planted pose",
-            f"{d_rot:.2e} deg, |dt| {np.linalg.norm(tv - tv_true):.2e}",
+            d_rot < 1e-4 and d_t < 1e-4,
+            "resect_verified recovers the planted pose",
+            f"{d_rot:.2e} deg, |dt| {d_t:.2e}",
         )
         check(
-            inl.all(),
-            "p3p_resect keeps every exact observation as an inlier",
-            f"{int(inl.sum())}/{len(inl)}",
+            frac == 1.0,
+            "resect_verified scores every exact observation inside 3 px",
+            f"inlier fraction {frac:.4f}",
         )
 
-    rv0 = rv_true + np.array([0.01, -0.008, 0.006])
-    tv0 = tv_true + np.array([0.02, -0.015, 0.018])
-    out = F.pose_refine(uv_i, x_i, rv0, tv0, focal)
-    rv_r, tv_r, frac = out[0], out[1], out[2]
-    d_rot = np.degrees(
-        (Rotation.from_rotvec(rv_r).inv() * Rotation.from_rotvec(rv_true)).magnitude()
-    )
+    # Every fourth observation moved 80 px: the pose is still the planted one
+    # and the score is the share of rows left alone, since it counts all rows
+    # and not the consensus the pose was refined on.
+    moved = np.arange(len(uv_i)) % 4 == 0
+    uv_bad = uv_i.copy()
+    uv_bad[moved] += np.array([80.0, -80.0])
+    ans = F.resect_verified(cam, uv_bad, x_i)
+    if ans is None:
+        check(False, "resect_verified finds the consensus among moved observations")
+    else:
+        rv, tv, frac = ans
+        d_rot, d_t = pose_error(rv, tv)
+        check(
+            d_rot < 1e-4 and d_t < 1e-4,
+            "resect_verified recovers the planted pose with a quarter of the rows moved",
+            f"{d_rot:.2e} deg, |dt| {d_t:.2e}",
+        )
+        check(
+            frac == float((~moved).mean()),
+            "resect_verified scores the share of all rows inside 3 px",
+            f"inlier fraction {frac:.4f}, unmoved share {(~moved).mean():.4f}",
+        )
     check(
-        d_rot < 1e-3 and np.linalg.norm(tv_r - tv_true) < 1e-4,
-        "pose_refine converges to the planted pose from a perturbed init",
-        f"{d_rot:.2e} deg, |dt| {np.linalg.norm(tv_r - tv_true):.2e}",
-    )
-    check(
-        frac > 0.999,
-        "pose_refine keeps every observation inside 3 px",
-        f"inlier fraction {frac:.4f}",
+        F.resect_verified(cam, uv_i[:11], x_i[:11]) is None,
+        "resect_verified gives no pose below a consensus of 12",
     )
 
     res = np.asarray(F.reproj_res_one(cam, rv_true, tv_true, x_i, uv_i))
@@ -1804,7 +1819,8 @@ def main():
             theta_max=105.0,
             min_behind=60,
         )
-        # Pinhole control: the same generator on a narrow-FOV scene.
+        # Pinhole control: the same generator on a narrow-FOV scene, with
+        # four times the points so one image sees enough of them to resect.
         run_suite(
             "primitives — pinhole control",
             "SFMTOOL_PINHOLE",
@@ -1813,6 +1829,7 @@ def main():
             rig=0.6,
             theta_max=25.0,
             min_behind=0,
+            n_pt=640,
         )
     finally:
         F.set_camera_context("SFMTOOL_PINHOLE", None)
