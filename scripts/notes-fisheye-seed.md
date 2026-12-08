@@ -220,7 +220,7 @@ certificate non-vacuous. Rust tests in `relative_pose/tests.rs`, Python in
    weak-perspective validity band, a property of an estimator this branch
    does not run).
 4. *Widen ladder / probe flow audit.* `widen`, `core_parallax`,
-   `budget_mask`, `ba_rows`, `_grow_one`, `localize_anchors` and the
+   `ba_selection`, `_grow_one`, `localize_anchors` and the
    `attempt` flow reach their camera only through `make_cam` and are
    context-clean as they stand — no inline pinhole math survives on the
    fisheye path. The Phase-1 inventory's remaining rows are answered:
