@@ -1,25 +1,26 @@
 # Copyright The SfM Tool Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Camera context, cluster loading and `.sfmr` writers of the seed pipeline.
+"""Camera context, triangulation and `.sfmr` writers of the seed pipeline.
 
 Holds the per-run camera context -- image size, radial chart, focal, spline
 coefficients -- that every camera the seed builds is made from, the
-model-generic depth and field tests taken against it, the loader that turns a
-`*-clusters-patches.matches` file into flat observation arrays, the
-densification that triangulates every cluster at final poses, and the writers
-that put the result on disk (the final save and the debug seed snapshots).
+model-generic depth and field tests taken against it, the member-order and
+relative-warp helpers the cluster loader in `scripts/exp_fast_seed.py` uses,
+`triangulate`, the one triangulation both scripts call, the densification that
+triangulates every cluster at final poses, and the writers that put the result
+on disk (the final save and the debug seed snapshots).
 
 The camera context here is the seed's ONLY one: `scripts/exp_fast_seed.py`
-re-exports `set_camera_context`, `camera_context`, `make_cam` and
-`fisheye_stage1` from this module, installs the context through them and drives
-these writers; `scripts/check_fisheye_seed_primitives.py` exercises the same
-primitives against a synthetic capture.
+re-exports `set_camera_context`, `camera_context`, `make_cam`,
+`fisheye_stage1` and `triangulate` from this module, installs the context
+through them and drives these writers;
+`scripts/check_fisheye_seed_primitives.py` exercises the same primitives
+against a synthetic capture.
 """
 
 import os
 import sys
-import time
 from pathlib import Path
 
 import numpy as np
@@ -28,8 +29,6 @@ from scipy.spatial.transform import Rotation
 from sfmtool.geometry import (
     CameraIntrinsics,
     bundle_adjust as _bundle_adjust,
-    refine_absolute_pose as _refine_absolute_pose,
-    reprojection_residuals as _reprojection_residuals,
 )
 
 # The workspace the writers resolve image names and `.sift` paths against.
@@ -38,9 +37,6 @@ from sfmtool.geometry import (
 # writers), so the argv reading is what a direct import of this module gets and
 # never what the seed pipeline uses.
 WS = Path(sys.argv[1] if len(sys.argv) > 1 else "e_seoul_ws")
-MIN_SPAN_BA = int(  # min distinct images for a cluster to become a point
-    os.environ.get("SFMTOOL_MIN_SPAN_BA", "2")
-)
 F_GRID = [0.55, 0.7, 0.9, 1.2, 1.6]  # focal candidates, in units of max(w, h)
 TRIM_PX = 4.0  # BA inter-round observation trim threshold
 
@@ -200,22 +196,6 @@ def fisheye_stage1():
     is settled by the chart alone and unmoved by how many knots the run has
     grown."""
     return spline_model()[2]
-
-
-# Absolute plausibility floor on a released focal, as a multiple of
-# max(w, h), by chart.  The perspective value is the long-standing bound; the
-# fisheye one is the low end of the focal-vote kernel's FOV-derived band
-# (specs/core/geometry/focal-vote.md), because `theta = r/f` ties focal to field of
-# view — a >180 deg capture's own focal sits BELOW the pinhole floor (kerry:
-# f ~ 138 px against 0.3 x 480 = 144), which would reject every honest solve.
-_FOCAL_FLOOR_MULT = {"pinhole": 0.3, "fisheye": 0.075}
-
-
-def focal_floor():
-    """The context's absolute focal plausibility floor, px."""
-    return _FOCAL_FLOOR_MULT["fisheye" if fisheye_stage1() else "pinhole"] * max(
-        _CAM_WH
-    )
 
 
 def _corner_domain(f):
@@ -433,27 +413,7 @@ def _colmap_proj_jacobian(cam, xc_col, s_flip, rel_step=1e-5):
     return out
 
 
-def reproj_res_one(cam, rvec_i, tvec_i, x_pts, uv, invalid=1e6):
-    """(proj − obs) pixel residuals of one image's gathered points under a
-    single canonical world->camera pose (rvec/tvec), via the native
-    ``reprojection_residuals`` kernel.  Behind-camera observations get
-    ``invalid`` on their x component (never an inlier), mirroring the old
-    ``max(z, 1e-6)`` clamp.  Returns an (N, 2) array."""
-    q = Rotation.from_rotvec(rvec_i).as_quat()[[3, 0, 1, 2]][None, :]
-    n = len(uv)
-    return _reprojection_residuals(
-        cam,
-        q,
-        np.ascontiguousarray(tvec_i, dtype=np.float64)[None, :],
-        np.ascontiguousarray(x_pts, dtype=np.float64),
-        np.ascontiguousarray(uv, dtype=np.float64),
-        np.zeros(n, np.uint32),
-        np.arange(n, dtype=np.uint32),
-        invalid,
-    )
-
-
-# ── Data loading ─────────────────────────────────────────────────────────────
+# ── Cluster member helpers (used by exp_fast_seed's loader) ──────────────────
 
 
 def relative_warps(shapes, obs_c, reference_members):
@@ -517,190 +477,6 @@ def canonical_member_order(cluster_starts, member_images, positions, reference_m
     return np.lexsort((pos[:, 1], pos[:, 0], img, not_ref, cl))
 
 
-def load_clusters(matches_data=None, preselected=False):
-    """Patch clusters as flat observation arrays with refined positions.
-
-    Everything geometric comes straight from the .matches file: image
-    dimensions from the images section and member positions from the stored
-    affines' last column (the absolute refined keypoint position).  The
-    admission itself — drop unrefinable clusters, keep reference/kept
-    members, restrict to selected images, span-filter — is the
-    matches-format crate's ``select_clusters`` derivation; this function
-    just reshapes the selected file into the flat observation arrays.
-
-    ``matches_data`` (optional): an already-open ``MatchesFile`` handle to
-    reuse.  Default None: read the workspace's clusters-patches file.
-
-    ``preselected``: the handle IS the admission — a restriction stage already
-    ran the selection and wrote it, so this load reshapes its arrays as they
-    stand.  Re-selecting such a file would drop every cluster whose reference
-    member fell outside the restriction (the derived file records the
-    absent-reference sentinel, which the selection reads as unrefinable), so a
-    preselected load never re-selects.  Its cluster ids are the file's own,
-    which is what the stages upstream of it name.
-
-    Restricting to a subset of images is NOT an option here: it is the
-    restriction stage's job, and its artifact is what a ``preselected`` load
-    reads.  Two independent restrictions of one source renumber independently,
-    which is the coupling that stage exists to remove.
-    """
-    _t_load = time.perf_counter()
-    if matches_data is not None:
-        data = matches_data
-    else:
-        from sfmtool.fileio import MatchesFile
-
-        override = os.environ.get("SFMTOOL_MATCHES")
-        patches = (
-            [Path(override)]
-            if override
-            else sorted(WS.glob("matches/*-clusters-patches.matches"))
-        )
-        print(f"matches file: {patches[0]}")
-        data = MatchesFile(patches[0])
-    names = list(data.image_names)
-    dims = [(int(w), int(h)) for w, h in np.asarray(data.image_dims)]
-
-    # File-level selection (native): reference/kept members, clusters spanning
-    # >= MIN_SPAN_BA distinct images.  Cluster order (by source id) and member
-    # order are preserved, so the observation stream below matches the
-    # selection's CSR layout directly.
-    sel = data if preselected else data.select_clusters(min_span=MIN_SPAN_BA)
-    starts = np.asarray(sel.cluster_starts, dtype=np.int64)
-    sizes = np.diff(starts)
-    n_cl = len(sizes)
-    # The backbone's own geometry, stored float32 and widened here because
-    # everything downstream solves in float64.
-    m_uv_raw = np.asarray(sel.member_positions(), dtype=np.float64)
-    m_shape = np.asarray(sel.member_affine_shapes(), dtype=np.float64)
-    # Member order fixed by content (`canonical_member_order`); every
-    # member-parallel column below is read through it.
-    perm = canonical_member_order(
-        starts, sel.member_images, m_uv_raw, sel.reference_members
-    )
-    m_uv = m_uv_raw[perm]
-
-    obs_i = np.asarray(sel.member_images, dtype=np.int64)[perm]
-    if preselected:
-        n2r = int((sizes == 2).sum())
-        print(
-            f"preselected admission over {len(names)} images: span-2 {n2r}, "
-            f"span>=3 {n_cl - n2r} usable clusters"
-        )
-
-    # Admission order (best first) — used for both the cap and the tiers:
-    # highest span first (ties broken by cluster id for determinism).  The
-    # selected file keeps at most one reference/kept member per (cluster,
-    # image), so each cluster's span IS its member count.
-    #
-    # No admission cap: growth and triangulation see every usable cluster
-    # (a capped set can disconnect a chain-shaped capture — south-building
-    # fragmented at 36/128).  The ordering instead selects which clusters'
-    # observations enter the BAs (the top MAX_CLUSTERS by adm_rank).
-    order = np.lexsort((np.arange(n_cl), -sizes))
-    adm_rank = np.empty(n_cl, dtype=np.int64)
-    adm_rank[order] = np.arange(n_cl)
-
-    print(f"load_clusters: {time.perf_counter() - _t_load:.2f}s")
-    obs_c = np.repeat(np.arange(n_cl, dtype=np.int64), sizes)
-    # The stored shape is the member's ABSOLUTE affine shape (the reference
-    # member's own row is `S_ref`).  The surfel writer wants the
-    # reference-relative warp, so recover it through that row.
-    out = {
-        "names": names,
-        "dims": dims,
-        "obs_c": obs_c,
-        "obs_i": obs_i,
-        "obs_f": np.asarray(sel.member_features, dtype=np.int64)[perm],
-        "obs_uv": np.ascontiguousarray(m_uv),
-        "obs_warp": np.ascontiguousarray(
-            relative_warps(m_shape, obs_c, sel.reference_members)[perm],
-            dtype=np.float64,
-        ),
-        "obs_ref": (np.asarray(sel.member_status) == 0)[perm],
-        "adm_rank": adm_rank,
-        # Worst (max) finite warp-consistency residual over the selected
-        # members — lower is better; clusters where no member entered the
-        # consistency fit rank last (inf).
-        "cl_quality": np.asarray(sel.cluster_worst_consistency(), dtype=np.float64),
-        "refine_radius": data.refine_radius,
-        "n_img": len(names),
-        "n_cl": n_cl,
-    }
-    return out
-
-
-def p3p_resect(uv, x_pts, f0, wh):
-    """Minimal-sample absolute pose: RANSAC P3P over 2D-3D candidates.
-
-    The trimmed-LS ``pose_refine`` needs a decent inlier fraction; a
-    junk-match-dominated image (dino img 52: ~7-10% true 2D-3D pairs from a
-    4x physical scale gap) defeats it, while minimal 3-point sampling finds
-    the consensus routinely.  Uses the native Lambda Twist estimator
-    (specs/core/geometry/absolute-pose.md); a tight 4 px threshold matches the
-    seed's own TRIM_PX (a loose consensus is mostly junk on a
-    wrong-match-heavy image and anchoring the verification BA on it drags
-    the pose).  ``uv`` are full pixels.  Returns (rvec, tvec, inlier mask
-    over the given obs) or None."""
-    from sfmtool.geometry import estimate_absolute_pose
-
-    ans = estimate_absolute_pose(
-        np.ascontiguousarray(uv),
-        np.ascontiguousarray(x_pts),
-        camera=make_cam(f0),
-        max_error_px=4.0,
-        seed=0,
-    )
-    if ans is None:
-        return None
-    # The estimator already returns a canonical world-to-camera pose, which
-    # is the frame this module works in — no flip.
-    q = np.asarray(ans["quaternion_wxyz"])
-    rv = Rotation.from_quat(q[[1, 2, 3, 0]]).as_rotvec()
-    tv = np.asarray(ans["translation"], dtype=np.float64)
-    return rv, tv, np.asarray(ans["inliers"], dtype=bool)
-
-
-def pose_refine(uv, x_pts, rv0, tv0, f):
-    """Pose-only resection of one image against known 3D points.
-
-    Trimmed iterations (native ``refine_absolute_pose``): repeatedly refit L2
-    on the best-fitting 60% of the observations, then a final refit on the
-    < 3 px inliers.  A plain L2 warm-up is dragged by the junk observations'
-    leverage, and a robust loss has near-zero gradient when every residual
-    starts as a 100 px "outlier" — trimming from a decent init has neither
-    problem.  Canonical world->camera pose in, canonical pose out."""
-    q0 = Rotation.from_rotvec(rv0).as_quat()[[3, 0, 1, 2]]
-    out = _refine_absolute_pose(
-        make_cam(f),
-        np.ascontiguousarray(uv, dtype=np.float64),
-        np.ascontiguousarray(x_pts, dtype=np.float64),
-        q0,
-        np.ascontiguousarray(tv0, dtype=np.float64),
-        5,  # trim rounds
-        0.6,  # keep fraction
-        3.0,  # final inlier px
-    )
-    q = np.asarray(out["quaternion_wxyz"])
-    rv = Rotation.from_quat(q[[1, 2, 3, 0]]).as_rotvec()
-    tv = np.asarray(out["translation"], dtype=np.float64)
-    return rv, tv, float(out["inlier_fraction"])
-
-
-def fill_new_points(pts, obs_c, obs_i, u, rvec, tvec, posed, f):
-    """DLT-triangulate clusters that lack a point but now have >= 2 posed
-    observations.  Existing points are left untouched."""
-    need = np.isnan(pts[:, 0])[obs_c] & posed[obs_i]
-    if not need.any():
-        return pts
-    uniq, c2 = np.unique(obs_c[need], return_inverse=True)
-    rot = Rotation.from_rotvec(rvec).as_matrix()
-    newp = triangulate(c2, obs_i[need], u[need], rot, tvec, posed, len(uniq), f)
-    out = pts.copy()
-    out[uniq] = newp
-    return out
-
-
 # ── Perspective conversion + triangulation ───────────────────────────────────
 
 
@@ -717,7 +493,9 @@ def dense_structure(all_c, all_i, all_u, f, rvec, tvec, pts, posed, quiet=False)
     (the pose-only save had none). A low inlier fraction means the poses/focal
     do not yield consistent multi-view structure even where the poses
     similarity-align to a reference."""
-    pts = fill_new_points(pts, all_c, all_i, all_u, rvec, tvec, posed, f)
+    pts = triangulate(
+        all_c, all_i, all_u, rvec, tvec, posed, len(pts), f, fill=pts.copy()
+    )
     ok = posed[all_i] & ~np.isnan(pts[:, 0])[all_c]
     res = np.full(len(all_c), np.inf)
     if ok.any():
@@ -845,31 +623,58 @@ def seed_snapshot(
         return None
 
 
-def triangulate(obs_c, obs_i, u, rot, trans, used, n_cl, f):
-    """Ray-midpoint triangulation of every cluster from the posed images,
-    via the batch triangulation binding (clusters with < 2 posed
-    observations stay NaN)."""
-    from sfmtool.analysis import triangulate_batch
+def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None):
+    """Ray-midpoint triangulation of clusters from their posed observations.
 
-    pts = np.full((n_cl, 3), np.nan)
-    sel = used[obs_i]
-    if not sel.any():
-        return pts
-    oc, oi, uv = obs_c[sel], obs_i[sel], u[sel]
-    # World-space unit rays and camera centers: x_cam = R x + t, so the world
-    # ray is Rᵀ·(canonical camera ray of the full pixel) and the center -Rᵀ t.
-    d_loc = make_cam(f).pixel_to_ray_batch(np.ascontiguousarray(uv))
-    dirs = np.einsum("nji,nj->ni", rot[oi], d_loc)
-    centers = -np.einsum("nji,nj->ni", rot[oi], trans[oi])
-    # obs_c is cluster-sorted, so the selection is CSR-ready.
-    uniq, counts = np.unique(oc, return_counts=True)
-    offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
-    result = triangulate_batch(
-        np.ascontiguousarray(dirs), np.ascontiguousarray(centers), offsets
+    The one triangulation the seed scripts share.  It is
+    ``sfmtool.reconstruction.triangulate_points`` in its observation form with
+    every rule off, which is the batch triangulation solve: a cluster with two
+    or more observations in posed images gets the least-squares point of their
+    rays, and any other cluster is NaN.  No cheirality, angle or reprojection
+    test is applied.
+
+    ``rot``/``tvec`` are canonical world->camera poses indexed by image, the
+    rotations as ``(n_img, 3)`` rotation vectors or ``(n_img, 3, 3)`` matrices,
+    and ``posed`` is the image mask; rows of images outside it are not read.
+
+    ``cam`` overrides the context camera at ``f``, for geometry solved under a
+    lens the context does not carry: a structure triangulated through a
+    different map than the one that placed the poses is not the same structure,
+    and the writer that reprojects it will cull most of it.
+
+    ``fill`` is an existing ``(n_cl, 3)`` point array.  When given, only the
+    clusters whose row is NaN are solved, the result is written into that array
+    in place and the array is returned, so existing points are left untouched.
+    Without it a new array of every cluster is returned."""
+    from sfmtool.reconstruction import triangulate_points
+
+    posed = np.asarray(posed, dtype=bool)
+    sel = posed[obs_i]
+    if fill is not None:
+        missing = np.isnan(fill[:, 0])
+        sel = sel & missing[obs_c]
+    # An unposed image's pose row is not a pose, so it is replaced by the
+    # identity: the binding checks every quaternion it is handed.
+    quats = np.zeros((len(posed), 4))
+    quats[:, 0] = 1.0
+    if posed.any():
+        rot = np.asarray(rot)[posed]
+        rot = Rotation.from_matrix(rot) if rot.ndim == 3 else Rotation.from_rotvec(rot)
+        quats[posed] = rot.as_quat()[:, [3, 0, 1, 2]]
+    out = triangulate_points(
+        uv=np.ascontiguousarray(u[sel], dtype=np.float64),
+        obs_image=np.ascontiguousarray(obs_i[sel], dtype=np.uint32),
+        obs_point=np.ascontiguousarray(obs_c[sel], dtype=np.uint32),
+        camera=make_cam(f) if cam is None else cam,
+        quaternions_wxyz=quats,
+        translations=np.ascontiguousarray(tvec, dtype=np.float64),
+        n_points=int(n_cl),
     )
-    good = counts >= 2
-    pts[uniq[good]] = np.asarray(result["points"])[good]
-    return pts
+    pts = np.ascontiguousarray(np.asarray(out["xyzw"])[:, :3])
+    if fill is None:
+        return pts
+    fill[missing] = pts[missing]
+    return fill
 
 
 # ── Save as .sfmr ────────────────────────────────────────────────────────────

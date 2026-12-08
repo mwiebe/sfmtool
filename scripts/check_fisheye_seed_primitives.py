@@ -3,10 +3,10 @@
 
 """Phase-1/2/3a gate for the fisheye seed (``scripts/notes-fisheye-seed.md``).
 
-Drives the seed scripts' four geometric primitives — ``triangulate``,
-``p3p_resect``, ``pose_refine`` and ``reproj_res_one``, in BOTH
-``exp_fast_seed`` and ``seed_camera`` — over a synthetic
-equidistant scene with planted poses and points, under the fisheye camera
+Drives the seed scripts' four geometric primitives — ``triangulate``
+(defined in ``seed_camera`` and re-exported by ``exp_fast_seed``) and
+``exp_fast_seed``'s ``p3p_resect``, ``pose_refine`` and ``reproj_res_one`` —
+over a synthetic equidistant scene with planted poses and points, under the fisheye camera
 context (``SFMTOOL_FISHEYE`` at zero knots, which is the equidistant map bit for
 bit -- see :func:`check_zero_knot_identity`).  The scene is deliberately built
 so a large share of its observations sit at theta >= 90 degrees, i.e. behind
@@ -296,21 +296,20 @@ def make_scene(cam, n_img, n_pt, shell_radius, rig_radius, theta_max_deg, poses=
     }
 
 
-def run_suite(module, label, model, focal, shell, rig, theta_max, min_behind):
+def run_suite(label, model, focal, shell, rig, theta_max, min_behind):
     print(f"\n{label}  [{model} @ f = {focal:g} px]")
     # ONE camera context, in ``seed_camera``; ``exp_fast_seed`` re-exports its
-    # accessors, so installing it on either module installs it for both, and
-    # what this loop varies is which module's PRIMITIVES are exercised.
+    # accessors, so installing it through either module installs it for both.
     B._CAM_WH = WH
-    module.set_camera_context(model, focal)
-    cam = module.make_cam(focal)
+    F.set_camera_context(model, focal)
+    cam = F.make_cam(focal)
     check(
         cam.model == model,
         "make_cam honours the camera context",
         f"model = {cam.model}",
     )
     check(
-        np.allclose(module.make_cam().focal_lengths, (focal, focal)),
+        np.allclose(F.make_cam().focal_lengths, (focal, focal)),
         "make_cam() with no focal falls back to the context focal",
     )
 
@@ -323,8 +322,13 @@ def run_suite(module, label, model, focal, shell, rig, theta_max, min_behind):
 
     # ── triangulate ────────────────────────────────────────────────────────
     used = np.ones(s["n_img"], bool)
-    tri = module.triangulate(
-        s["obs_c"], s["obs_i"], s["u"], s["rot"], s["trans"], used, s["n_cl"], focal
+    check(
+        F.triangulate is B.triangulate,
+        "exp_fast_seed and seed_camera share one triangulate",
+    )
+    rvec = Rotation.from_matrix(s["rot"]).as_rotvec()
+    tri = F.triangulate(
+        s["obs_c"], s["obs_i"], s["u"], rvec, s["trans"], used, s["n_cl"], focal
     )
     seen = np.bincount(s["obs_c"], minlength=s["n_cl"]) >= 2
     err = np.linalg.norm(tri[seen] - s["pts"][seen], axis=1)
@@ -332,6 +336,55 @@ def run_suite(module, label, model, focal, shell, rig, theta_max, min_behind):
         np.isfinite(err).all() and err.max() < 1e-8,
         "triangulate recovers the planted points",
         f"worst {np.nanmax(err):.3e} (n = {int(seen.sum())})",
+    )
+    check(
+        np.isnan(tri[~seen]).all(),
+        "triangulate leaves a cluster with fewer than two observations NaN",
+        f"n = {int((~seen).sum())}",
+    )
+    # The fill form: only the missing rows are solved, in place.
+    part = tri.copy()
+    gone = np.zeros(s["n_cl"], bool)
+    gone[::3] = True
+    part[gone] = np.nan
+    part[~gone] += 1.0
+    filled = F.triangulate(
+        s["obs_c"],
+        s["obs_i"],
+        s["u"],
+        rvec,
+        s["trans"],
+        used,
+        s["n_cl"],
+        focal,
+        fill=part,
+    )
+    check(
+        filled is part
+        and np.array_equal(filled[gone], tri[gone], equal_nan=True)
+        and np.array_equal(filled[~gone], tri[~gone] + 1.0, equal_nan=True),
+        "triangulate(fill=) solves the missing rows and leaves the others",
+        f"{int(gone.sum())} of {s['n_cl']} rows refilled",
+    )
+    # One posed image only: no cluster has two posed views.
+    one = np.zeros(s["n_img"], bool)
+    one[0] = True
+    lone = F.triangulate(
+        s["obs_c"], s["obs_i"], s["u"], rvec, s["trans"], one, s["n_cl"], focal
+    )
+    none = F.triangulate(
+        s["obs_c"], s["obs_i"], s["u"], rvec, s["trans"], ~used, s["n_cl"], focal
+    )
+    check(
+        np.isnan(lone).all() and np.isnan(none).all(),
+        "triangulate reads posed images only: one or none places nothing",
+    )
+    from_matrices = F.triangulate(
+        s["obs_c"], s["obs_i"], s["u"], s["rot"], s["trans"], used, s["n_cl"], focal
+    )
+    check(
+        np.allclose(from_matrices, tri, rtol=0.0, atol=1e-9, equal_nan=True),
+        "triangulate takes rotation matrices as well as rotation vectors",
     )
 
     # ── p3p_resect / pose_refine / reproj_res_one on one image ─────────────
@@ -342,8 +395,7 @@ def run_suite(module, label, model, focal, shell, rig, theta_max, min_behind):
     rv_true = Rotation.from_matrix(s["rot"][img]).as_rotvec()
     tv_true = s["trans"][img]
 
-    args = (uv_i, x_i, focal) + ((WH,) if module is B else ())
-    ans = module.p3p_resect(*args)
+    ans = F.p3p_resect(uv_i, x_i, focal)
     if ans is None:
         check(False, "p3p_resect finds a consensus")
     else:
@@ -364,7 +416,7 @@ def run_suite(module, label, model, focal, shell, rig, theta_max, min_behind):
 
     rv0 = rv_true + np.array([0.01, -0.008, 0.006])
     tv0 = tv_true + np.array([0.02, -0.015, 0.018])
-    out = module.pose_refine(uv_i, x_i, rv0, tv0, focal)
+    out = F.pose_refine(uv_i, x_i, rv0, tv0, focal)
     rv_r, tv_r, frac = out[0], out[1], out[2]
     d_rot = np.degrees(
         (Rotation.from_rotvec(rv_r).inv() * Rotation.from_rotvec(rv_true)).magnitude()
@@ -380,7 +432,7 @@ def run_suite(module, label, model, focal, shell, rig, theta_max, min_behind):
         f"inlier fraction {frac:.4f}",
     )
 
-    res = np.asarray(module.reproj_res_one(cam, rv_true, tv_true, x_i, uv_i))
+    res = np.asarray(F.reproj_res_one(cam, rv_true, tv_true, x_i, uv_i))
     norms = np.linalg.norm(res, axis=1)
     check(
         norms.max() < 1e-8,
@@ -1030,9 +1082,9 @@ def run_bspline_context_suite():
         f"model = {cam.model}, {int(cam.parameters['bspline_coeff_count'])} slots",
     )
     check(
-        abs(B.focal_floor() - 0.075 * max(WH)) < 1e-12,
+        abs(F.focal_floor() - 0.075 * max(WH)) < 1e-12,
         "focal_floor keeps the FOV-derived fisheye floor whatever the lens",
-        f"{B.focal_floor():.1f} px",
+        f"{F.focal_floor():.1f} px",
     )
 
     equi = CameraIntrinsics.from_dict(
@@ -1741,31 +1793,29 @@ def main():
             and len(module.camera_context()["bspline"]) == 0,
             f"{name}: the resting context is SFMTOOL_PINHOLE at zero knots",
         )
-        try:
-            # Equidistant: rig inside a point shell, observations to 105 deg.
-            run_suite(
-                module,
-                f"{name} — equidistant fisheye",
-                "SFMTOOL_FISHEYE",
-                F_EQUI,
-                shell=6.0,
-                rig=1.2,
-                theta_max=105.0,
-                min_behind=60,
-            )
-            # Pinhole control: the same generator on a narrow-FOV scene.
-            run_suite(
-                module,
-                f"{name} — pinhole control",
-                "SFMTOOL_PINHOLE",
-                F_PIN,
-                shell=6.0,
-                rig=0.6,
-                theta_max=25.0,
-                min_behind=0,
-            )
-        finally:
-            module.set_camera_context("SFMTOOL_PINHOLE", None)
+    try:
+        # Equidistant: rig inside a point shell, observations to 105 deg.
+        run_suite(
+            "primitives — equidistant fisheye",
+            "SFMTOOL_FISHEYE",
+            F_EQUI,
+            shell=6.0,
+            rig=1.2,
+            theta_max=105.0,
+            min_behind=60,
+        )
+        # Pinhole control: the same generator on a narrow-FOV scene.
+        run_suite(
+            "primitives — pinhole control",
+            "SFMTOOL_PINHOLE",
+            F_PIN,
+            shell=6.0,
+            rig=0.6,
+            theta_max=25.0,
+            min_behind=0,
+        )
+    finally:
+        F.set_camera_context("SFMTOOL_PINHOLE", None)
 
     try:
         run_ray_suite()
