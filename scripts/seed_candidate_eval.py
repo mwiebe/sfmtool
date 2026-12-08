@@ -48,9 +48,8 @@ from scipy.spatial.transform import Rotation
 
 from sfmtool.analysis import triangulate_batch
 from sfmtool.geometry import (
-    estimate_absolute_pose,
+    resect_pose,
     estimate_essential_rays,
-    refine_absolute_pose,
     reprojection_residuals,
 )
 
@@ -63,10 +62,11 @@ from seed_camera import bundle_adjust_one_camera
 # instead of the member).  The floors are arithmetic ones: below them the
 # statistic is not a weaker reading, it is a different quantity.
 
-#: RANSAC P3P pixel bound, converted to an angular bound by the camera itself.
-RANSAC_PX = 4.0
-#: Trimmed pose refinement: rounds, retained fraction, final inlier bound.
-TRIM_ROUNDS, KEEP_FRACTION, FINAL_INLIER_PX = 5, 0.6, 3.0
+#: Final inlier bound of the trimmed pose refinement.  Core's
+#: ``resect_pose`` fixes it, with the 4 px RANSAC P3P
+#: bound and the five trim rounds keeping 0.6; this copy scores the residuals
+#: recomputed here against the same bound.
+FINAL_INLIER_PX = 3.0
 #: Every sampler in this module. Same inputs + same seed => same output.
 SEED = 0
 
@@ -839,23 +839,11 @@ def _loo_frame(m, j, scale):
     sel_first = first[[pos[int(p)] for p in pts_ok]]
     uv = np.ascontiguousarray(m.obs_uv[rows_j[sel_first]])
     rec["n_points"] = int(len(uv))
-    ans = estimate_absolute_pose(
-        uv, xr_ok, camera=m.camera, max_error_px=RANSAC_PX, seed=SEED
-    )
-    if ans is None:
+    ref = _resect_all_rows(m.camera, uv, xr_ok)
+    if ref is None:
         rec["status"] = "no_consensus"
         return rec
-    rec["ransac_inlier_frac"] = float(np.asarray(ans["inliers"]).mean())
-    ref = refine_absolute_pose(
-        m.camera,
-        uv,
-        xr_ok,
-        np.asarray(ans["quaternion_wxyz"], dtype=np.float64),
-        np.asarray(ans["translation"], dtype=np.float64),
-        TRIM_ROUNDS,
-        KEEP_FRACTION,
-        FINAL_INLIER_PX,
-    )
+    rec["ransac_inlier_frac"] = float(np.asarray(ref["consensus"]).mean())
     rec["inlier_frac"] = float(ref["inlier_fraction"])
     qn = np.asarray(ref["quaternion_wxyz"], dtype=np.float64)
     rn = Rotation.from_quat(qn[[1, 2, 3, 0]]).as_matrix()
@@ -867,6 +855,20 @@ def _loo_frame(m, j, scale):
     rec["trans_delta"] = d
     rec["trans_delta_frac"] = (d / scale) if (scale and scale > 0) else None
     return rec
+
+
+def _resect_all_rows(camera, uv, x):
+    """One image's pose from RANSAC P3P refined on ALL its correspondences.
+
+    Core's ``resect_pose`` with the estimator's own
+    consensus floor of 6 and the refinement on every row rather than on the
+    consensus: 4 px RANSAC at seed 0, five trim rounds keeping 0.6, 3 px final
+    inlier bound.  Returns its dict, whose ``consensus`` is the RANSAC inlier
+    mask and ``inlier_fraction`` the share of all rows within 3 px, or None
+    when RANSAC finds no consensus."""
+    return resect_pose(
+        camera, uv, x, min_consensus=6, seed=SEED, refine_on_consensus=False
+    )
 
 
 def _loo_structure(m, j, rec, pts_ok, xr_ok, scale):
@@ -1275,23 +1277,11 @@ def _resect_one(m, g, rows, mem_seen, scale):
         return rec
     uv = np.ascontiguousarray(m.obs_uv[rows])
     x = np.ascontiguousarray(m.pts[cl])
-    ans = estimate_absolute_pose(
-        uv, x, camera=m.camera, max_error_px=RANSAC_PX, seed=SEED
-    )
-    if ans is None:
+    ref = _resect_all_rows(m.camera, uv, x)
+    if ref is None:
         rec["status"] = "no_consensus"
         return rec
-    rec["ransac_inlier_frac"] = float(np.asarray(ans["inliers"]).mean())
-    ref = refine_absolute_pose(
-        m.camera,
-        uv,
-        x,
-        np.asarray(ans["quaternion_wxyz"], dtype=np.float64),
-        np.asarray(ans["translation"], dtype=np.float64),
-        TRIM_ROUNDS,
-        KEEP_FRACTION,
-        FINAL_INLIER_PX,
-    )
+    rec["ransac_inlier_frac"] = float(np.asarray(ref["consensus"]).mean())
     rec["inlier_frac"] = float(ref["inlier_fraction"])
     qh = np.asarray(ref["quaternion_wxyz"], dtype=np.float64)
     rot_h = Rotation.from_quat(qh[[1, 2, 3, 0]]).as_matrix()
