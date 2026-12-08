@@ -65,6 +65,7 @@ from sfmtool.geometry import (
     refine_absolute_pose as _refine_absolute_pose,
     reprojection_residuals as _reprojection_residuals,
 )
+from sfmtool.reconstruction import select_point_subset_of_tracks
 
 # The seed's ONE camera context lives in `seed_camera` (see the block comment
 # below): the image size, the base model, the focal and any radial spline, and
@@ -87,22 +88,19 @@ _SEL_MATCHES = None
 _LOAD_CTX = {}
 
 # BA row budget: each bundle adjustment keeps rows from at most MAX_CL
-# clusters, selected among the clusters VISIBLE in that BA's own window (>= 1
-# observation in a currently-posed image) and ordered by the GLOBAL admission
-# rank (span-major, cluster-id tiebreak).  Restrict first, truncate second: a
-# global rank prefix is a fixed set of clusters, and a seed window is a small
-# covisibility neighbourhood whose local tracks can all rank below the budget
-# — that window's mask is then EMPTY and every measurement taken on it (probe
-# consensus, widen rungs, the photometric floor, the focal scan) runs on zero
-# rows.  Window-local truncation guarantees a non-empty mask wherever the
-# window has observations at all, at the same row ceiling.  The global rank
-# stays the ordering: it encodes the trusted quality order, whereas ranking by
-# IN-WINDOW span promotes junk-dominated high-span prefixes.  Ranks are a
-# unique permutation over clusters, so the k-th smallest visible rank is an
-# exact, order-free threshold.  Covisibility, factorization, resection, and
-# triangulation are never budgeted — a capped working set starves the seed
-# window (dino's high-span prefix is junk-dominated and a 2000-cluster load cap
-# collapsed its factorization outright).
+# clusters, at most OBS_PER_IMG per image, chosen by core's point subset
+# (`ba_selection`; specs/core/reconstruction/point-subset.md) among the posed
+# images, in GLOBAL admission-rank order (span-major, cluster-id tiebreak).
+# The global rank encodes the trusted quality order, whereas ranking by
+# IN-WINDOW span promotes junk-dominated high-span prefixes.  Covisibility,
+# factorization, resection, and triangulation are never budgeted — a capped
+# working set starves the seed window (dino's high-span prefix is
+# junk-dominated and a 2000-cluster load cap collapsed its factorization
+# outright).  The admissions (SFMTOOL_SEED_RUNG1, and the per-group one) hold
+# at most 3000 clusters by default, so at the defaults no working set exceeds
+# MAX_CL and only the per-image cap binds.  When an admission is raised past
+# MAX_CL, the budget follows core's rule: a cluster that cannot keep its
+# minimum track under the per-image cap does not take a place in it.
 MAX_CL = int(os.environ.get("SFMTOOL_MAX_CL", "3000"))
 SCAN_CAP = int(os.environ.get("SFMTOOL_SCAN_CAP", "8"))  # core images per try
 # The commit bar's kept-frame count: an outcome commits (and a committed
@@ -127,8 +125,8 @@ VOTE_DRAWS = max(1, int(os.environ.get("SFMTOOL_VOTE_DRAWS", "5")))
 # fraction (living-room: 86% inliers at f 45% off) — and the shell is what
 # makes the scan discriminate and the released f converge.
 SHELL = int(os.environ.get("SFMTOOL_SHELL", "6"))
-# Per-image BA row cap: each image keeps only its best observations (by
-# admission rank), so BA cost stays flat as the shell widens the image set.
+# Per-image BA row cap (see MAX_CL): BA cost stays flat as the shell widens
+# the image set.
 OBS_PER_IMG = int(os.environ.get("SFMTOOL_OBS_PER_IMG", "250"))
 # Anchor-cluster budget for the photometric verification pass.
 N_ANCHORS = int(os.environ.get("SFMTOOL_ANCHORS", "400"))
@@ -2959,37 +2957,34 @@ def bundle_adjust(
 
 # ── Growth (scan-sized) ──────────────────────────────────────────────────────
 
-_RANK_O = None  # per-observation admission rank (set in main)
 
+def ba_selection(posed, obs_c, obs_i, rank_o, n_cl, rows=None, min_track_length=2):
+    """Per-observation mask of a bundle adjustment's rows: core's point subset
+    over the posed images, with the MAX_CL and OBS_PER_IMG caps, in admission
+    rank order (``rank_o`` is the per-observation rank, ``adm_rank[obs_c]``).
 
-def budget_mask(posed, obs_i, rank):
-    """Per-observation BA row mask: the MAX_CL cluster budget applied to the
-    clusters VISIBLE in this window, ordered by global admission rank.
-
-    Visible = at least one observation in a currently-posed image, so the mask
-    tracks the posed set and must be recomputed wherever that set changes
-    between adjustments.  Ranks are a unique permutation over clusters, so
-    truncation is a threshold on the MAX_CL-th smallest visible rank — a pure
-    function of (posed set, ranks), with no RNG and no dict-order dependence.
-    Below the budget the whole visible window is in."""
-    vis = posed[obs_i]
-    if not vis.any():
-        return vis
-    vr = np.unique(rank[vis])
-    if len(vr) <= MAX_CL:
-        return vis
-    return vis & (rank <= vr[MAX_CL - 1])
-
-
-def ba_rows(live, obs_i):
-    """Per-image cap on BA rows: keep each image's best OBS_PER_IMG
-    observations by admission rank, so BA cost stays flat in image count."""
-    idx = np.nonzero(live)[0]
-    keep = live.copy()
-    for i in np.unique(obs_i[idx]):
-        rows = idx[obs_i[idx] == i]
-        if len(rows) > OBS_PER_IMG:
-            keep[rows[np.argsort(_RANK_O[rows], kind="stable")[OBS_PER_IMG:]]] = False
+    ``rows`` restricts the candidates (the triangulated clusters' rows for an
+    adjustment).  With ``min_track_length=1`` and no ``rows`` it is the fixed
+    inlier denominator of a posed set, which counts clusters seen in one posed
+    image too."""
+    rank_c = np.zeros(n_cl)
+    rank_c[obs_c] = rank_o
+    idx = np.arange(len(obs_c)) if rows is None else np.flatnonzero(rows)
+    sel = select_point_subset_of_tracks(
+        obs_c[idx].astype(np.uint32),
+        obs_i[idx].astype(np.uint32),
+        n_cl,
+        len(posed),
+        max_points=MAX_CL,
+        max_observations_per_image=OBS_PER_IMG,
+        min_observations_per_image=0,
+        min_track_length=min_track_length,
+        order="rank",
+        rank=rank_c,
+        images=np.asarray(posed, dtype=bool),
+    )
+    keep = np.zeros(len(obs_c), dtype=bool)
+    keep[idx[sel["keep_observation"]]] = True
     return keep
 
 
@@ -3128,9 +3123,10 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
         since_ba += 1
         if since_ba >= 3 and posed.sum() < cap:
             since_ba = 0
-            # The posed set grew since the last adjustment: re-truncate.
-            bm = budget_mask(posed, obs_i, rank)
-            live = ba_rows(bm & ~np.isnan(pts[obs_c, 0]), obs_i)
+            # The posed set grew since the last adjustment: re-select.
+            live = ba_selection(
+                posed, obs_c, obs_i, rank, n_cl, ~np.isnan(pts[obs_c, 0])
+            )
             _, rvec, tvec, pts, _, _ = bundle_adjust(
                 obs_c[live],
                 obs_i[live],
@@ -3248,10 +3244,8 @@ def widen(
         j, rvec[j], tvec[j] = hit
         posed[j] = True
         pts = refill(pts)
-        # Every rung adds an image, so the visible cluster set — and with it
-        # the truncation — is re-derived per rung.
-        bm = budget_mask(posed, obs_i, rank)
-        live = ba_rows(bm & ~np.isnan(pts[obs_c, 0]), obs_i)
+        # Every rung adds an image, so the rows are re-selected per rung.
+        live = ba_selection(posed, obs_c, obs_i, rank, n_cl, ~np.isnan(pts[obs_c, 0]))
         _, rvec, tvec, pts, _, _ = bundle_adjust(
             obs_c[live],
             obs_i[live],
@@ -5122,11 +5116,9 @@ def capture_context():
     cluster admission, the pairwise focal vote with its fisheye routing, and
     the capture-level covisibility graph.
 
-    Sets the module-level camera dimensions and per-observation admission rank,
-    which every stage below reads, and starts the run's own timing breakdown:
-    this is the first thing either driver builds, so it is where the buckets
-    begin."""
-    global _RANK_O
+    Sets the module-level camera dimensions, which every stage below reads,
+    and starts the run's own timing breakdown: this is the first thing either
+    driver builds, so it is where the buckets begin."""
     clear_timings()
     data, rung = load_clusters()
     # The FULL admission, held past the loop's complement rebinds: the
@@ -5136,7 +5128,6 @@ def capture_context():
     obs_c, obs_i, u = data["obs_c"], data["obs_i"], data["obs_uv"]
     n_img, n_cl = data["n_img"], data["n_cl"]
     seed_camera._CAM_WH = tuple(data["dims"][0])
-    _RANK_O = data["adm_rank"][obs_c]
     print(
         f"{WS}: {n_img} images, {n_cl} clusters "
         f"(<= {MAX_CL} per BA window), "
@@ -5279,7 +5270,6 @@ def candidate_source(ctx, budget=None):
 
     The source ends when the complement is not a new admission, when a pass
     produces no reconstruction, or at the budget."""
-    global _RANK_O
     hyps, claims = ctx.hyps, ctx.claims
     data, handle = ctx.data, ctx.handle
     obs_c, obs_i, u = ctx.obs_c, ctx.obs_i, ctx.u
@@ -5311,7 +5301,6 @@ def candidate_source(ctx, budget=None):
             handle, data = complement_selection(handle, survivors)
             obs_c, obs_i, u = data["obs_c"], data["obs_i"], data["obs_uv"]
             n_cl = data["n_cl"]
-            _RANK_O = data["adm_rank"][obs_c]
             ctx.handle, ctx.data = handle, data
             ctx.obs_c, ctx.obs_i, ctx.u = obs_c, obs_i, u
             ctx.n_cl = n_cl
@@ -5726,7 +5715,6 @@ def run_pipeline(
     seed stage), while a complement that explores nothing simply returns None
     and ends the loop.
     """
-    global _RANK_O
     _SNAP["tag"] = "nosel" + (f"-h{hyp}" if hyp else "")
     _SNAP["n_affine"] = 0
     _SNAP["n_attempt"] = 0
@@ -5812,9 +5800,7 @@ def run_pipeline(
 
         def use_workset(w=None, ncl=None, d=None, seed=None):
             """Point the current try at a working set (the attempt's own when
-            called with nothing), including the per-observation admission rank
-            the BA row budget reads off a module global."""
-            global _RANK_O
+            called with nothing)."""
             cur["wk"] = wk if w is None else w
             cur["n_cl"] = n_cl if ncl is None else ncl
             cur["data"] = data if d is None else d
@@ -5822,7 +5808,6 @@ def run_pipeline(
             # The seed group this try grew from, in the DATA image frame: the
             # committed hypothesis records where its geometry came from.
             cur["seed"] = seed
-            _RANK_O = cur["wk"][5]
 
         def snap_affine(imgs, used, rot, scale, t_aff, pts_m, span2, hyp):
             # Bind the working set's index frames (`keep` maps working image
@@ -6317,10 +6302,9 @@ def run_pipeline(
                     cand = None
                     for hyp, grown in enumerate(grown_list):
                         rvec, tvec, pts, posed, med_inl = grown
-                        # One posed set for this probe: mask once, and report the
-                        # consensus over the SAME rows the adjustment used.
-                        bm = budget_mask(posed, o_i, rank)
-                        live = ba_rows(bm & ~np.isnan(pts[o_c, 0]), o_i)
+                        live = ba_selection(
+                            posed, o_c, o_i, rank, n_cl, ~np.isnan(pts[o_c, 0])
+                        )
                         _, rvec, tvec, pts, res, _ = bundle_adjust(
                             o_c[live],
                             o_i[live],
@@ -6335,7 +6319,9 @@ def run_pipeline(
                             schedule=((12.0, 2.0), (4.0, 1.0)),
                             max_nfev=30,
                         )
-                        denom = ba_rows(bm, o_i)
+                        denom = ba_selection(
+                            posed, o_c, o_i, rank, n_cl, min_track_length=1
+                        )
                         inl = float((res < 2.0).sum() / max(int(denom.sum()), 1))
                         par = core_parallax(rvec, tvec, pts, posed, o_c, o_i)
                         print(
@@ -6563,21 +6549,18 @@ def run_pipeline(
         cluster space it was solved in (a group-local re-admission is not the
         pass's), so the cluster count and the per-observation rank the BA row
         budget reads both come off the outcome rather than the pass."""
-        global _RANK_O
-        o_c, o_i, o_u = att["wk"][0], att["wk"][1], att["wk"][2]
+        o_c, o_i, o_u, rank_o = att["wk"][0], att["wk"][1], att["wk"][2], att["wk"][5]
         nw, posed = att["nw"], att["posed"]
         n_cl_w = att["n_cl"]
-        _RANK_O = att["wk"][5]
-        # The posed set is fixed across the grid, so one mask serves every
-        # candidate's adjustment and the common denominator.
-        bm = budget_mask(posed, o_i, att["wk"][5])
-        denom = ba_rows(bm, o_i)
+        # The posed set is fixed across the grid, so one denominator serves
+        # every candidate.
+        denom = ba_selection(posed, o_c, o_i, rank_o, n_cl_w, min_track_length=1)
         inls = []
         for f_try in f_grid:
             rv, tv = att["rvec"].copy(), att["tvec"] * (f_try / f_probe)
             rot = Rotation.from_rotvec(rv).as_matrix()
             p_t = triangulate(o_c, o_i, o_u, rot, tv, posed, n_cl_w, f_try)
-            live = ba_rows(bm & ~np.isnan(p_t[o_c, 0]), o_i)
+            live = ba_selection(posed, o_c, o_i, rank_o, n_cl_w, ~np.isnan(p_t[o_c, 0]))
             _, rv, tv, p_t, res, _ = bundle_adjust(
                 o_c[live],
                 o_i[live],
@@ -6836,7 +6819,6 @@ def run_pipeline(
                 [data["names"][j] for j in keep],
                 data["adm_rank"][obs_c[m]],
             )
-        _RANK_O = wk[5]
         # Parallax-poor fast path: level 0 runs ONLY the rotation core (its
         # covis chunks are both the most expensive stage and the one that
         # starves there); thinned levels never run it (no redundancy left).
@@ -6907,8 +6889,7 @@ def run_pipeline(
         Taken as a function of the attempt so the ladder's DISPLACED
         finalist can be released the same way: nothing an attempt loses a
         ranking by makes it unreleasable, and the set is the product."""
-        global _RANK_O
-        obs_c, obs_i, u, _obs_f, names, _RANK_O = chosen["wk"]
+        obs_c, obs_i, u, _obs_f, names, rank_o = chosen["wk"]
         # The SOLVE's cluster space, which is the pass's own unless a group-local
         # re-admission supplied a denser one.  `n_cl` stays the PASS's: the
         # coverage claim below is stated in it, whatever the solve ran on.
@@ -6924,10 +6905,14 @@ def run_pipeline(
         if chosen["level"] > 0:
             print(f"committed thinned working set ({n_img} images)")
         # The committed posed set is frozen from here on (the scan and the release
-        # move focal and structure, never the posed set), so the budget resolves
-        # once and every scan/release adjustment and denominator shares it.
-        bam = budget_mask(posed, obs_i, _RANK_O)
-        denom = ba_rows(bam, obs_i)
+        # move focal and structure, never the posed set), so the inlier
+        # denominator is selected once.
+        denom = ba_selection(posed, obs_c, obs_i, rank_o, n_cl_w, min_track_length=1)
+
+        def live_rows(p):
+            return ba_selection(
+                posed, obs_c, obs_i, rank_o, n_cl_w, ~np.isnan(p[obs_c, 0])
+            )
 
         # Focal scan on the widened geometry: per candidate, rescale the
         # translations (depth scale ~ f), retriangulate, staged fixed-f BA.
@@ -6940,7 +6925,7 @@ def run_pipeline(
             rv_t, tv_t = rvec.copy(), tvec * scale
             rot = Rotation.from_rotvec(rv_t).as_matrix()
             p_t = triangulate(obs_c, obs_i, u, rot, tv_t, posed, n_cl_w, f_try)
-            live = ba_rows(bam & ~np.isnan(p_t[obs_c, 0]), obs_i)
+            live = live_rows(p_t)
             _, rv_t, tv_t, p_t, res, _ = bundle_adjust(
                 obs_c[live],
                 obs_i[live],
@@ -7040,7 +7025,7 @@ def run_pipeline(
         kept = (inl0, f, rvec, tvec, pts)
         inl_best = inl0
         for _ in range(3):
-            live = ba_rows(bam & ~np.isnan(pts[obs_c, 0]), obs_i)
+            live = live_rows(pts)
             f, rvec, tvec, pts, res, _ = bundle_adjust(
                 obs_c[live],
                 obs_i[live],
@@ -7102,7 +7087,7 @@ def run_pipeline(
         # the release nothing -- an all-zero spline is the base map bit for bit
         # -- so the structure below is what it was either way, and only the
         # camera record changes.
-        live_l = ba_rows(bam & ~np.isnan(pts[obs_c, 0]), obs_i)
+        live_l = live_rows(pts)
         lens = spline_release(
             obs_c, obs_i, u, rvec, tvec, pts, f, n_img, n_cl_w, live_l
         )
