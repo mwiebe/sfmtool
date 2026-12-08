@@ -360,6 +360,10 @@ set_camera_context = seed_camera.set_camera_context
 camera_context = seed_camera.camera_context
 make_cam = seed_camera.make_cam
 fisheye_stage1 = seed_camera.fisheye_stage1
+# The one triangulation of the seed scripts, shared with the writers: clusters
+# from their posed observations, or only the clusters still missing a point
+# (``fill=``).
+triangulate = seed_camera.triangulate
 
 # ── Equidistant focal band (scripts/notes-fisheye-seed.md, Phase 3) ──────────
 #
@@ -564,8 +568,7 @@ def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None)
     if want_warp:
         # The surfel writer wants the REFERENCE-RELATIVE warp, which the file
         # does not store: recover it as W = S.S_ref^-1 through each cluster's
-        # own reference member (the shared helper, so this loader
-        # and B.load_clusters cannot drift apart).
+        # own reference member (`seed_camera.relative_warps`).
         import seed_camera as B
 
         # In the file's member order, where `reference_members` indexes, then
@@ -1924,8 +1927,7 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
     that the structure it resects against came from ray-space geometry.
     Mutates and returns ``(rvec, tvec, used, pts)``."""
     cam = make_cam(f)
-    rot = Rotation.from_rotvec(rvec).as_matrix()
-    pts = triangulate(lc, li, lu, rot, tvec, used, ncl, f)
+    pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
     blocked = set()
     while True:
         cand = ~used[li] & ~np.isnan(pts[lc, 0])
@@ -1949,8 +1951,7 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
             blocked.add(j)
             continue
         rvec[j], tvec[j], used[j] = rv, tv, True
-        rot = Rotation.from_rotvec(rvec).as_matrix()
-        pts = triangulate(lc, li, lu, rot, tvec, used, ncl, f)
+        pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
     return rvec, tvec, used, pts
 
 
@@ -2269,8 +2270,7 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     posed[sa] = posed[sb] = True
     tvec[sb] = pose["tvec"]
 
-    rot = Rotation.from_rotvec(rvec).as_matrix()
-    pts = triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f)
+    pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f)
     # Rotation-locked translation growth over the skeleton, most-supported
     # first; an image whose locked resection fails simply stays unposed and
     # the caller's P3P growth may still reach it.
@@ -2309,8 +2309,7 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
         posed[j] = True
         res = reproj_res_one(make_cam(f), rvec[j], tvec[j], pts[obs_c[s]], u[s])
         accepted.append(_inlier_fraction(res, 3.0))
-        rot = Rotation.from_rotvec(rvec).as_matrix()
-        pts = triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f)
+        pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f)
     if int(posed.sum()) < 3:
         return None
 
@@ -2337,35 +2336,6 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
 
 
 # ── Geometry kernels ─────────────────────────────────────────────────────────
-
-
-def triangulate(obs_c, obs_i, u, rot, trans, used, n_cl, f, cam=None):
-    """Ray-midpoint triangulation from the posed images (< 2 views: NaN).
-
-    ``cam`` overrides the context camera at ``f``, for geometry solved under a
-    lens the context does not carry: a structure triangulated through a
-    different map than the one that placed the poses is not the same structure,
-    and the writer that reprojects it will cull most of it."""
-    from sfmtool.analysis import triangulate_batch
-
-    pts = np.full((n_cl, 3), np.nan)
-    sel = used[obs_i]
-    if not sel.any():
-        return pts
-    oc, oi, uv = obs_c[sel], obs_i[sel], u[sel]
-    d_loc = (make_cam(f) if cam is None else cam).pixel_to_ray_batch(
-        np.ascontiguousarray(uv)
-    )
-    dirs = np.einsum("nji,nj->ni", rot[oi], d_loc)
-    centers = -np.einsum("nji,nj->ni", rot[oi], trans[oi])
-    uniq, counts = np.unique(oc, return_counts=True)
-    offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
-    result = triangulate_batch(
-        np.ascontiguousarray(dirs), np.ascontiguousarray(centers), offsets
-    )
-    good = counts >= 2
-    pts[uniq[good]] = np.asarray(result["points"])[good]
-    return pts
 
 
 # ── Seed snapshots (debug) ───────────────────────────────────────────────────
@@ -2844,7 +2814,16 @@ def _decompose_essential(e):
 
 
 def p3p_resect(uv, x_pts, f0):
-    """RANSAC P3P absolute pose; returns (rvec, tvec, inlier mask) or None."""
+    """Minimal-sample absolute pose: RANSAC P3P over 2D-3D candidates.
+
+    The trimmed ``pose_refine`` needs a decent inlier fraction; an image
+    dominated by junk matches (dino img 52: ~7-10% true 2D-3D pairs from a 4x
+    physical scale gap) defeats it, while minimal 3-point sampling finds the
+    consensus routinely.  Uses the native Lambda Twist estimator
+    (specs/core/geometry/absolute-pose.md) at a 4 px threshold: a loose
+    consensus on such an image is mostly junk.  ``uv`` are full pixels and the
+    pose is canonical world->camera.  Returns (rvec, tvec, inlier mask over the
+    given observations) or None."""
     ans = estimate_absolute_pose(
         np.ascontiguousarray(uv),
         np.ascontiguousarray(x_pts),
@@ -2860,7 +2839,15 @@ def p3p_resect(uv, x_pts, f0):
 
 
 def pose_refine(uv, x_pts, rv0, tv0, f):
-    """Trimmed pose-only refinement (native)."""
+    """Pose-only resection of one image against known 3D points.
+
+    Trimmed iterations (native ``refine_absolute_pose``): five rounds that
+    refit L2 on the best-fitting 60% of the observations, then a final refit on
+    the < 3 px inliers.  A plain L2 warm-up is dragged by the junk
+    observations' leverage, and a robust loss has near-zero gradient when every
+    residual starts as a 100 px outlier; trimming from a decent init has
+    neither problem.  Canonical world->camera pose in and out.  Returns
+    (rvec, tvec, inlier fraction)."""
     q0 = Rotation.from_rotvec(rv0).as_quat()[[3, 0, 1, 2]]
     out = _refine_absolute_pose(
         make_cam(f),
@@ -2878,6 +2865,10 @@ def pose_refine(uv, x_pts, rv0, tv0, f):
 
 
 def reproj_res_one(cam, rvec_i, tvec_i, x_pts, uv):
+    """(proj - obs) pixel residuals of one image's points under one canonical
+    world->camera pose, via the native ``reprojection_residuals`` kernel.  A
+    behind-camera observation gets 1e6 on its x component, so it is
+    never an inlier.  Returns an (N, 2) array."""
     q = Rotation.from_rotvec(rvec_i).as_quat()[[3, 0, 1, 2]][None, :]
     n = len(uv)
     return _reprojection_residuals(
@@ -3085,18 +3076,6 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
 
     cam0 = make_cam(f0)
 
-    def refill(pts, rvec, tvec):
-        # Triangulate clusters that lack a point but have >= 2 posed views
-        # (also restores the points a budget-restricted BA wiped to NaN).
-        need = np.isnan(pts[:, 0])[obs_c] & posed[obs_i]
-        if need.any():
-            uniq, c2n = np.unique(obs_c[need], return_inverse=True)
-            rot = Rotation.from_rotvec(rvec).as_matrix()
-            pts[uniq] = triangulate(
-                c2n, obs_i[need], u[need], rot, tvec, posed, len(uniq), f0
-            )
-        return pts
-
     accepted, blocked, since_ba = [], set(), 0
     while posed.sum() < cap:
         cand = ~posed[obs_i] & ~np.isnan(pts[obs_c, 0])
@@ -3119,7 +3098,10 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
             continue
         accepted.append(found[0])
         rvec[i], tvec[i], posed[i] = found[1], found[2], True
-        pts = refill(pts, rvec, tvec)
+        # Triangulate the clusters that lack a point and now have two posed
+        # views; the same call after the BA restores the points its row
+        # budget left out, which come back NaN.
+        pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
         since_ba += 1
         if since_ba >= 3 and posed.sum() < cap:
             since_ba = 0
@@ -3141,7 +3123,7 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
                 schedule=((30.0, 3.0), (8.0, 1.5)),
                 max_nfev=30,
             )
-            pts = refill(pts, rvec, tvec)
+            pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
 
     med_inl = float(np.median(accepted)) if accepted else 1.0
     return rvec, tvec, pts, posed, med_inl
@@ -3186,16 +3168,6 @@ def widen(
     farthest-first.
     """
     cam0 = make_cam(f0)
-
-    def refill(pts):
-        need = np.isnan(pts[:, 0])[obs_c] & posed[obs_i]
-        if need.any():
-            uniq, c2n = np.unique(obs_c[need], return_inverse=True)
-            rot = Rotation.from_rotvec(rvec).as_matrix()
-            pts[uniq] = triangulate(
-                c2n, obs_i[need], u[need], rot, tvec, posed, len(uniq), f0
-            )
-        return pts
 
     rejected = set()
     accepted = []
@@ -3243,7 +3215,7 @@ def widen(
         saved = (rvec.copy(), tvec.copy(), pts.copy(), posed.copy())
         j, rvec[j], tvec[j] = hit
         posed[j] = True
-        pts = refill(pts)
+        pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
         # Every rung adds an image, so the rows are re-selected per rung.
         live = ba_selection(posed, obs_c, obs_i, rank, n_cl, ~np.isnan(pts[obs_c, 0]))
         _, rvec, tvec, pts, _, _ = bundle_adjust(
@@ -3260,7 +3232,7 @@ def widen(
             schedule=((12.0, 2.0), (4.0, 1.0)),
             max_nfev=30,
         )
-        pts = refill(pts)
+        pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
         s = (obs_i == j) & ~np.isnan(pts[obs_c, 0])
         res = reproj_res_one(cam0, rvec[j], tvec[j], pts[obs_c[s]], u[s])
         if _inlier_fraction(res, 3.0) < gate:
@@ -6558,8 +6530,7 @@ def run_pipeline(
         inls = []
         for f_try in f_grid:
             rv, tv = att["rvec"].copy(), att["tvec"] * (f_try / f_probe)
-            rot = Rotation.from_rotvec(rv).as_matrix()
-            p_t = triangulate(o_c, o_i, o_u, rot, tv, posed, n_cl_w, f_try)
+            p_t = triangulate(o_c, o_i, o_u, rv, tv, posed, n_cl_w, f_try)
             live = ba_selection(posed, o_c, o_i, rank_o, n_cl_w, ~np.isnan(p_t[o_c, 0]))
             _, rv, tv, p_t, res, _ = bundle_adjust(
                 o_c[live],
@@ -6923,8 +6894,7 @@ def run_pipeline(
         def scan_candidate(f_try, nfev):
             scale = f_try / f_probe
             rv_t, tv_t = rvec.copy(), tvec * scale
-            rot = Rotation.from_rotvec(rv_t).as_matrix()
-            p_t = triangulate(obs_c, obs_i, u, rot, tv_t, posed, n_cl_w, f_try)
+            p_t = triangulate(obs_c, obs_i, u, rv_t, tv_t, posed, n_cl_w, f_try)
             live = live_rows(p_t)
             _, rv_t, tv_t, p_t, res, _ = bundle_adjust(
                 obs_c[live],
@@ -7106,7 +7076,7 @@ def run_pipeline(
                 obs_c,
                 obs_i,
                 u,
-                Rotation.from_rotvec(ref["rvec"]).as_matrix(),
+                ref["rvec"],
                 ref["tvec"],
                 posed,
                 n_cl_w,
@@ -7222,7 +7192,6 @@ def run_pipeline(
         # the same released geometry places both sets; the RELEASE artifact then
         # shows the structure the hypothesis actually solved, which under a
         # group-local re-admission is the denser one.
-        rot_rel = Rotation.from_rotvec(rvec).as_matrix()
         g_c, g_i, g_u = (
             chosen["wk_global"][0],
             chosen["wk_global"][1],
@@ -7241,14 +7210,12 @@ def run_pipeline(
             if lens is not None and lens["accepted"]
             else None
         )
-        claim_pts = triangulate(
-            g_c, g_i, g_u, rot_rel, tvec, posed, n_cl, f, cam=lens_cam
-        )
+        claim_pts = triangulate(g_c, g_i, g_u, rvec, tvec, posed, n_cl, f, cam=lens_cam)
         release_pts = (
             claim_pts
             if chosen["wk_global"] is chosen["wk"]
             else triangulate(
-                obs_c, obs_i, u, rot_rel, tvec, posed, n_cl_w, f, cam=lens_cam
+                obs_c, obs_i, u, rvec, tvec, posed, n_cl_w, f, cam=lens_cam
             )
         )
 

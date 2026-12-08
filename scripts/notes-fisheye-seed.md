@@ -1027,7 +1027,7 @@ pattern the whole chain should follow.
 
 | stage | verdict | how it gets the model right |
 | --- | --- | --- |
-| `dense_structure` / `triangulate` / `fill_new_points` | **model-correct by delegation** | rays via `make_cam`, native `triangulate_batch` |
+| `dense_structure` / `triangulate` (its `fill=` form fills only the missing points) | **model-correct by delegation** | `sfmtool.reconstruction.triangulate_points` in its observation form with every rule off, which builds the rays through the `make_cam` camera and runs the `triangulate_batch` solve |
 | `save_sfmr` surfel-frame solve | **model-correct** (Phase 4) | dual-armed on `fisheye_stage1()`; range + the camera's own 2×3 Jacobian |
 | `_cheirality_keep` (pre- and post-BA) | **model-correct** (Phase 4) | `_in_field` — the imaged cone, not the half-space |
 | `_reprojection_medians` / `_reprojection_cull_mask` | **model-correct by delegation** | native `reprojection_residuals` → `ray_to_pixel` |
@@ -1879,6 +1879,11 @@ reshapes the written file as it stands: the file *is* the admission, and
 re-selecting it would drop every cluster whose reference member fell outside the
 restriction, since a derived file records those as the absent-reference
 sentinel and the selection reads that as unrefinable.
+
+> _Status (2026-12-08): `seed_camera.load_clusters` and its `MIN_SPAN_BA`
+> constant are deleted: nothing called the function, and no script under
+> `scripts/` names `seed-restricted.matches`. The one cluster loader is
+> `exp_fast_seed.load_clusters`._
 
 Cluster ids downstream are the restricted file's own. Nothing after the stage
 names a cluster of the workspace's matches file, and the derived file records no
