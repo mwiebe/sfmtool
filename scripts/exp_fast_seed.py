@@ -6513,7 +6513,11 @@ def run_pipeline(
         Measured in the attempt's OWN working set: an outcome carries the
         cluster space it was solved in (a group-local re-admission is not the
         pass's), so the cluster count and the per-observation rank the BA row
-        budget reads both come off the outcome rather than the pass."""
+        budget reads both come off the outcome rather than the pass.
+
+        The inlier fraction at each focal of ``f_grid`` is kept on the outcome
+        as ``scan_inliers``: the coarse pass of ``release_from`` is this scan,
+        and reads it from there."""
         o_c, o_i, o_u, rank_o = att["wk"][0], att["wk"][1], att["wk"][2], att["wk"][5]
         posed = att["posed"]
         n_cl_w = att["n_cl"]
@@ -6524,6 +6528,7 @@ def run_pipeline(
             f_grid, f_probe, o_c, o_i, o_u, att["rvec"], att["tvec"], n_cl_w, rows, 25
         )
         inls = [c[0] for c in scan]
+        att["scan_inliers"] = inls
         # The grid's own peak, kept on the outcome: the ladder's evidence needs
         # a focal for an attempt that has not released one yet, and this is the
         # attempt's best fixed-f answer measured on its own geometry.
@@ -6874,8 +6879,16 @@ def run_pipeline(
 
         # The coarse pass over the scan window (the lattice rungs nearest the
         # structure-free focal), in increasing focal, as (inlier fraction,
-        # focal) per rung.
-        grid = [c[:2] for c in scan_candidates(f_grid, 25)]
+        # focal) per rung.  It is the scan `scan_spread` measures the commit
+        # bar's spread with: the same poses, working set, posed set, row
+        # budget, focals and iteration cap.  So an attempt that has been
+        # through `scan_spread` carries the fractions, and the scan runs here
+        # only for an attempt that has not (one with too few posed images for
+        # the commit bar).
+        coarse = chosen.get("scan_inliers")
+        if coarse is None:
+            coarse = [c[0] for c in scan_candidates(f_grid, 25)]
+        grid = list(zip(coarse, f_grid, strict=True))
         for c in grid:
             print(f"f={c[1]:6.1f}: inlier<2px {100 * c[0]:5.1f}% [{elapsed():.1f}s]")
         # A peak at an end of the window says the window is in the wrong
