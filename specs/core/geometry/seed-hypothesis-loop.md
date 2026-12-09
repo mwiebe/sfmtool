@@ -243,7 +243,16 @@ which finished group stands for an attempt.
 
 The focal scan reads the posed geometry's inlier fraction at a series of
 fixed focals, and its results set the commit bar's scan spread, the focal
-the release starts from, and the `flat_scan` and `edge_scan` flags.
+the release starts from, and the `flat_scan` and `edge_scan` flags. An
+inlier fraction here, as for a probe and a release round, is the one the
+adjustment step returns
+([reconstruction-growth.md](reconstruction-growth.md#the-adjustment-step)):
+the adjusted observations with a residual under 2 px, over the observations
+of the posed images that the adjustment's selection keeps when every cluster
+counts as triangulated. The seed's selection is at most 3000 clusters
+(`SFMTOOL_MAX_CL`) and 250 observations per image (`SFMTOOL_OBS_PER_IMG`), in
+admission-rank order. The posed set does not change during a scan or a
+release, so every focal is scored over the same denominator.
 
 **Lattice.** The scan's focals are rungs of one lattice per capture,
 `max(w, h) * 1.15^k` px for integer `k`, kept inside the scan band (the
