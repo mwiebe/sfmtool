@@ -53,7 +53,7 @@ from sfmtool.geometry import (
     reprojection_residuals,
 )
 
-from seed_camera import bundle_adjust_one_camera
+from seed_camera import bundle_adjust_one_camera, quaternions_wxyz
 
 # ── Constants ───────────────────────────────────────────────────────────────
 #
@@ -268,15 +268,6 @@ def _spearman(x, y):
     return rho if math.isfinite(rho) else None
 
 
-def _quat(rvec):
-    """Rotation vectors as WXYZ quaternions, the kernels' pose convention."""
-    return np.ascontiguousarray(
-        Rotation.from_rotvec(np.asarray(rvec, dtype=np.float64)).as_quat()[
-            :, [3, 0, 1, 2]
-        ]
-    )
-
-
 def _centres(rot, tvec):
     """Camera centres ``-Rᵀ·t`` for world-to-camera ``(R, t)``."""
     return -np.einsum("nji,nj->ni", rot, np.asarray(tvec, dtype=np.float64))
@@ -287,7 +278,7 @@ def _residual_norms(cam, rvec, tvec, pts, uv, obs_i, obs_c):
     res = np.asarray(
         reprojection_residuals(
             cam,
-            _quat(rvec),
+            quaternions_wxyz(rvec),
             np.ascontiguousarray(tvec, dtype=np.float64),
             np.ascontiguousarray(pts, dtype=np.float64),
             np.ascontiguousarray(uv, dtype=np.float64),
@@ -1346,7 +1337,7 @@ def settling_channels(m):
     if len(rows) < 12:
         out["unmeasurable_reason"] = "too_few_observations"
         return out
-    q0 = _quat(m.rvec)
+    q0 = quaternions_wxyz(m.rvec)
     t0 = np.ascontiguousarray(m.tvec, dtype=np.float64)
     pts0 = np.ascontiguousarray(m.pts, dtype=np.float64)
     before = _residual_norms(
