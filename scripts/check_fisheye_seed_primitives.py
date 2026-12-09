@@ -452,7 +452,7 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
 
     # The growth loops score a pose with core's ``pose_inlier_fraction`` at the
     # quaternion ``quaternions_wxyz`` makes of their rotation vector.  At the
-    # planted pose every exact observation is inside a millionth of a pixel and
+    # planted pose every exact observation is inside 1e-8 px and
     # the moved quarter is not; a conversion with its components in another
     # order would give another rotation and score no row.
     check(
@@ -460,11 +460,11 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
         "exp_fast_seed and seed_camera share one quaternions_wxyz",
     )
     q_true = F.quaternions_wxyz(rv_true)
-    exact = pose_inlier_fraction(cam, q_true, tv_true, uv_i, x_i, 1e-6)
+    exact = pose_inlier_fraction(cam, q_true, tv_true, uv_i, x_i, 1e-8)
     check(
         exact == 1.0,
         "pose_inlier_fraction scores every row at the planted pose's quaternion",
-        f"inlier fraction {exact:.4f} at 1e-6 px over {len(uv_i)} obs",
+        f"inlier fraction {exact:.4f} at 1e-8 px over {len(uv_i)} obs",
     )
     partial = pose_inlier_fraction(cam, q_true, tv_true, uv_bad, x_i, 3.0)
     check(
