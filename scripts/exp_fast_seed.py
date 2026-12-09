@@ -90,7 +90,7 @@ _LOAD_CTX = {}
 
 # BA row budget: each bundle adjustment keeps rows from at most MAX_CL
 # clusters, at most OBS_PER_IMG per image, chosen by core's point subset
-# (`adjust_point_subset`; specs/core/reconstruction/point-subset.md) among the
+# (`row_budget`; specs/core/reconstruction/point-subset.md) among the
 # posed images, in GLOBAL admission-rank order (member count descending, cluster-id
 # tiebreak; the member count is the span, since a selection holds at most one
 # member per image in a cluster).
@@ -895,11 +895,11 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
     """The hypothesis's lens: a 2-knot spline arm against a spline-free
     control, keep-best.
 
-    Both arms are the adjustment step over the posed images ``posed`` in the
-    per-cluster rank ``rank_c`` (``adjust_point_subset``).  The spline's domain
-    and the peripheral mask are read off the adjustment's observations before
-    either arm runs, so those observations are selected here once, with the
-    selection the step makes: both arms are given exactly these rows.
+    Both arms are the adjustment step under one row budget
+    (``row_budget(posed, rank_c)``).  The spline's domain and the peripheral
+    mask are read off the adjustment's observations before either arm runs, so
+    those observations are selected here once, with the same budget: both arms
+    are given exactly these rows.
 
     On ACCEPTANCE the arm's own poses and structure ship with its lens: they
     were solved under it, and a released map paired with structure triangulated
@@ -910,20 +910,11 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
     Returns the lens record, or ``None`` where there is no domain to promote
     onto at all."""
     B = bootstrap_module()
+    rows = row_budget(posed, rank_c)
     placed = np.flatnonzero(~np.isnan(pts[obs_c, 0]))
     live = placed[
         select_point_subset_of_tracks(
-            obs_c[placed].astype(np.uint32),
-            obs_i[placed].astype(np.uint32),
-            len(pts),
-            len(posed),
-            max_points=MAX_CL,
-            max_observations_per_image=OBS_PER_IMG,
-            min_observations_per_image=0,
-            min_track_length=2,
-            order="rank",
-            rank=rank_c,
-            images=np.asarray(posed, dtype=bool),
+            *_step_indexes(obs_c[placed], obs_i[placed]), len(pts), len(posed), **rows
         )["keep_observation"]
     ]
     cx, cy = float(B._CAM_WH[0]) / 2.0, float(B._CAM_WH[1]) / 2.0
@@ -944,8 +935,7 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
             rvec,
             tvec,
             pts,
-            posed,
-            rank_c,
+            rows,
             opt_f=True,
             opt_distortion=opt_bspline,
             schedule=((12.0, 2.0), (4.0, 1.0)),
@@ -1954,7 +1944,7 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
     that the structure it resects against came from ray-space geometry.
     Mutates and returns ``(rvec, tvec, used, pts)``."""
     cam = make_cam(f)
-    lc32, li32, lu64 = _step_arrays(lc, li, lu)
+    lc32, li32 = _step_indexes(lc, li)
     pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
     blocked = set()
     while True:
@@ -1966,7 +1956,7 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
-        g = gather_image_correspondences(j, lc32, li32, lu64, pts)
+        g = gather_image_correspondences(j, lc32, li32, lu, pts)
         found = resect_verified(cam, g["uv"], g["points"])
         if found is None or found[2] < gate:
             blocked.add(j)
@@ -2019,29 +2009,8 @@ def fisheye_window_seed(obs_c, obs_i, u, imgs, f):
     ok = ~np.isnan(pts[:, 0])[c2] & used[il]
     if ok.sum() < 30:
         return None
-    out = adjust_point_subset(
-        make_cam(f),
-        c2,
-        il,
-        lu,
-        rvec,
-        tvec,
-        pts,
-        used,
-        None,
-        opt_f=False,
-        schedule=((30.0, 3.0), (8.0, 1.5)),
-        max_nfev=30,
-    )
-    return (
-        out["row_inlier_fraction"],
-        imgs,
-        used,
-        cl_ids,
-        out["rvec"],
-        out["translations"],
-        out["points"],
-    )
+    inl, rvec, tvec, pts = window_seed_adjust(f, c2, il, lu, rvec, tvec, pts, used)
+    return inl, imgs, used, cl_ids, rvec, tvec, pts
 
 
 def grow_to_cap_rays(groups, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
@@ -2300,7 +2269,7 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     tvec[sb] = pose["tvec"]
 
     cam = make_cam(f)
-    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
+    obs_c32, obs_i32 = _step_indexes(obs_c, obs_i)
     pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f)
     # Rotation-locked translation growth over the skeleton, most-supported
     # first; an image whose locked resection fails simply stays unposed and
@@ -2317,7 +2286,7 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
-        g = gather_image_correspondences(j, obs_c32, obs_i32, u64, pts)
+        g = gather_image_correspondences(j, obs_c32, obs_i32, u, pts)
         q = quaternions_wxyz(rvec[j])
         out = resect_locked(cam, q, g["points"], g["uv"])
         if out is None:
@@ -2349,22 +2318,9 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     live = ~np.isnan(pts[obs_c, 0]) & posed[obs_i]
     if live.sum() < 30:
         return None
-    out = adjust_point_subset(
-        make_cam(f),
-        obs_c,
-        obs_i,
-        u,
-        rvec,
-        tvec,
-        pts,
-        posed,
-        None,
-        opt_f=False,
-        schedule=((30.0, 3.0), (8.0, 1.5)),
-        max_nfev=30,
+    inl, rvec, tvec, pts = window_seed_adjust(
+        f, obs_c, obs_i, u, rvec, tvec, pts, posed
     )
-    rvec, tvec, pts = out["rvec"], out["translations"], out["points"]
-    inl = out["row_inlier_fraction"]
     par = core_parallax(rvec, tvec, pts, posed, obs_c, obs_i)
     med_inl = float(np.median(accepted)) if accepted else 1.0
     return inl, par, rvec, tvec, pts, posed, med_inl
@@ -2873,16 +2829,14 @@ def resect_verified(cam, uv, x_pts):
     return rv, np.asarray(out["translation"]), float(out["inlier_fraction"])
 
 
-def _step_arrays(obs_c, obs_i, u):
-    """An observation set in the form core's growth steps take
-    (specs/core/geometry/reconstruction-growth.md, "Steps"): the cluster and
-    image indexes as contiguous ``uint32`` arrays and the pixels as contiguous
-    ``float64``.  The script holds the indexes as ``int64``, so a loop converts
-    them once, before its first step."""
+def _step_indexes(obs_c, obs_i):
+    """The cluster and image indexes of an observation set as the contiguous
+    ``uint32`` arrays core's growth steps take
+    (specs/core/geometry/reconstruction-growth.md, "Steps").  The script holds
+    them as ``int64``, so a loop converts them once, before its first step."""
     return (
         np.ascontiguousarray(obs_c, dtype=np.uint32),
         np.ascontiguousarray(obs_i, dtype=np.uint32),
-        np.ascontiguousarray(u, dtype=np.float64),
     )
 
 
@@ -2904,6 +2858,32 @@ def cluster_rank(obs_c, rank_o, n_cl):
     return rank_c
 
 
+def row_budget(posed, rank_c):
+    """The selection arguments of every budgeted adjustment of the seed, and of
+    the selection ``spline_release`` makes ahead of its two: the point subset
+    over the ``posed`` images with the MAX_CL and OBS_PER_IMG caps, in the
+    order of the per-cluster rank ``rank_c`` (``cluster_rank``)."""
+    return {
+        "max_points": MAX_CL,
+        "max_observations_per_image": OBS_PER_IMG,
+        "min_observations_per_image": 0,
+        "min_track_length": 2,
+        "order": "rank",
+        "rank": rank_c,
+        "images": np.asarray(posed, dtype=bool),
+    }
+
+
+def all_rows(posed):
+    """The selection arguments of an adjustment with no row budget: every
+    observation of a triangulated cluster in the ``posed`` images."""
+    return {
+        "min_observations_per_image": 0,
+        "min_track_length": 1,
+        "images": np.asarray(posed, dtype=bool),
+    }
+
+
 def adjust_point_subset(
     cam,
     obs_c,
@@ -2912,59 +2892,29 @@ def adjust_point_subset(
     rvec,
     tvec,
     pts,
-    posed,
-    rank_c,
+    rows,
     opt_f,
     opt_distortion=False,
     schedule=((50.0, 5.0), (12.0, 2.0), (4.0, 1.0)),
     max_nfev=60,
 ):
     """Every bundle adjustment of the seed: core's adjustment step
-    (``bundle_adjust_point_subset``; specs/core/geometry/reconstruction-growth.md,
-    "The adjustment step") on the script's rotation-vector poses, under ``cam``,
-    with the kernel's staged schedule and < 12-survivors degenerate exit
-    (specs/core/geometry/bundle-adjustment.md) and each point keeping the
-    representation it is handed in.
-
-    The step chooses the rows: the point subset of the observations of
-    triangulated clusters in the ``posed`` images, with the MAX_CL and
-    OBS_PER_IMG caps, in the order of the per-cluster rank ``rank_c``
-    (``cluster_rank``).  With ``rank_c=None`` there is no budget, and the rows
-    are every observation of a triangulated cluster in the posed images (a
-    window seed's mini-adjustment).
+    (``sfmtool.geometry.bundle_adjust_point_subset``, whose docstring describes
+    the selection, the solve and the returned dict) on the script's
+    rotation-vector poses, under ``cam``.  ``rows`` holds the step's selection
+    arguments, ``row_budget(posed, rank_c)`` or ``all_rows(posed)``.
 
     Returns the step's dict with four entries added: ``rvec``, the adjusted
-    rotations as rotation vectors; the solved camera's ``focal`` and
-    ``bspline_coefficients``; and ``row_inlier_fraction``, the share of the
-    adjusted rows with a residual under 2 px.  ``residual_norms`` has one entry
-    per observation of the working set, ``+inf`` for a row the adjustment was
-    not given.  ``inlier_fraction`` is the residuals under 2 px over the posed
-    set's inlier denominator: the rows the same selection keeps when every
-    cluster counts as triangulated and a cluster seen in one posed image counts
-    too.  That denominator reads only the observations and ``posed``, so the
-    fractions of one posed set compare across focals and triangulations."""
-    if rank_c is None:
-        budget = {"min_track_length": 1}
-    else:
-        budget = {
-            "max_points": MAX_CL,
-            "max_observations_per_image": OBS_PER_IMG,
-            "min_track_length": 2,
-            "order": "rank",
-            "rank": rank_c,
-        }
-    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
+    rotations as rotation vectors; ``state``, the tuple ``(rvec, translations,
+    points)``; and the solved camera's ``focal`` and ``bspline_coefficients``."""
     out = bundle_adjust_point_subset(
         cam,
-        obs_c32,
-        obs_i32,
-        u64,
+        *_step_indexes(obs_c, obs_i),
+        u,
         quaternions_wxyz(rvec),
         np.ascontiguousarray(tvec, dtype=np.float64),
         np.ascontiguousarray(pts, dtype=np.float64),
-        **budget,
-        min_observations_per_image=0,
-        images=np.asarray(posed, dtype=bool),
+        **rows,
         opt_f=opt_f,
         opt_distortion=opt_distortion,
         free_points_cross=False,
@@ -2977,18 +2927,39 @@ def adjust_point_subset(
     out["rvec"] = Rotation.from_quat(
         np.asarray(out["quaternions_wxyz"])[:, [1, 2, 3, 0]]
     ).as_rotvec()
+    out["state"] = (out["rvec"], out["translations"], out["points"])
     out["focal"], out["bspline_coefficients"] = seed_camera.focal_and_spline(
         out["camera"]
     )
-    n_rows = int(np.count_nonzero(out["observation_in_adjustment"]))
-    out["row_inlier_fraction"] = float(out["inlier_count"] / n_rows) if n_rows else 0.0
     if os.environ.get("SFMTOOL_BA_DEBUG", "0") == "1":
+        n_rows = int(np.count_nonzero(out["observation_in_adjustment"]))
         print(
             f"    [BA opt_f={int(opt_f)} n_obs={n_rows} "
             f"f {cam.parameters['focal_length']:.2f} -> {out['focal']:.2f}, "
-            f"inl<2 {out['row_inlier_fraction']:.3f}]"
+            f"inl<2 {out['inlier_count'] / max(n_rows, 1):.3f}]"
         )
     return out
+
+
+def window_seed_adjust(f, obs_c, obs_i, u, rvec, tvec, pts, posed):
+    """The fixed-focal adjustment that settles a window seed, with no row
+    budget.  Returns ``(share of the adjusted rows with a residual under 2 px,
+    rvec, tvec, pts)``."""
+    out = adjust_point_subset(
+        make_cam(f),
+        obs_c,
+        obs_i,
+        u,
+        rvec,
+        tvec,
+        pts,
+        all_rows(posed),
+        opt_f=False,
+        schedule=((30.0, 3.0), (8.0, 1.5)),
+        max_nfev=30,
+    )
+    n_rows = int(np.count_nonzero(out["observation_in_adjustment"]))
+    return (float(out["inlier_count"] / n_rows) if n_rows else 0.0, *out["state"])
 
 
 def grow_to_cap(seed, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank, snap=None):
@@ -3021,31 +2992,10 @@ def grow_to_cap(seed, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank, snap=None):
             if ok.sum() < 30:
                 continue
             rvec_w = Rotation.from_matrix(rot_can).as_rotvec()
-            out = adjust_point_subset(
-                make_cam(f0),
-                c2,
-                il,
-                u[sel],
-                rvec_w,
-                trans0,
-                pts_w,
-                used,
-                None,
-                opt_f=False,
-                schedule=((30.0, 3.0), (8.0, 1.5)),
-                max_nfev=30,
+            inl, rvec_w, trans_w, pts_w = window_seed_adjust(
+                f0, c2, il, u[sel], rvec_w, trans0, pts_w, used
             )
-            cands.append(
-                (
-                    out["row_inlier_fraction"],
-                    imgs,
-                    used,
-                    cl_ids,
-                    out["rvec"],
-                    out["translations"],
-                    out["points"],
-                )
-            )
+            cands.append((inl, imgs, used, cl_ids, rvec_w, trans_w, pts_w))
     cands.sort(key=lambda t: -t[0])
     return [
         _grow_one(c, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank) for c in cands[:2]
@@ -3097,7 +3047,7 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
     pts[cl_ids] = p_w
 
     cam0 = make_cam(f0)
-    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
+    obs_c32, obs_i32 = _step_indexes(obs_c, obs_i)
     rank_c = cluster_rank(obs_c, rank, n_cl)
 
     accepted, blocked, since_ba = [], set(), 0
@@ -3110,7 +3060,7 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
         i = int(np.argmax(cnt))
         if cnt[i] < 6:
             break
-        g = gather_image_correspondences(i, obs_c32, obs_i32, u64, pts)
+        g = gather_image_correspondences(i, obs_c32, obs_i32, u, pts)
         found = resect_verified(cam0, g["uv"], g["points"])
         if found is None or (accepted and found[2] < 0.35 * float(np.median(accepted))):
             blocked.add(i)
@@ -3130,17 +3080,16 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
                 cam0,
                 obs_c32,
                 obs_i32,
-                u64,
+                u,
                 rvec,
                 tvec,
                 pts,
-                posed,
-                rank_c,
+                row_budget(posed, rank_c),
                 opt_f=False,
                 schedule=((30.0, 3.0), (8.0, 1.5)),
                 max_nfev=30,
             )
-            rvec, tvec, pts = out["rvec"], out["translations"], out["points"]
+            rvec, tvec, pts = out["state"]
             pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
 
     med_inl = float(np.median(accepted)) if accepted else 1.0
@@ -3186,7 +3135,7 @@ def widen(
     farthest-first.
     """
     cam0 = make_cam(f0)
-    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
+    obs_c32, obs_i32 = _step_indexes(obs_c, obs_i)
     rank_c = cluster_rank(obs_c, rank, n_cl)
 
     rejected = set()
@@ -3210,7 +3159,7 @@ def widen(
             pool = pool[np.unique(np.geomspace(1, len(pool), 20).astype(int) - 1)]
         hit = None
         for j in pool:
-            g = gather_image_correspondences(int(j), obs_c32, obs_i32, u64, pts)
+            g = gather_image_correspondences(int(j), obs_c32, obs_i32, u, pts)
             found = resect_verified(cam0, g["uv"], g["points"])
             # Relative gate (like core growth): an absolute floor rejects
             # every candidate when the probe focal is far from true and the
@@ -3237,19 +3186,18 @@ def widen(
             cam0,
             obs_c32,
             obs_i32,
-            u64,
+            u,
             rvec,
             tvec,
             pts,
-            posed,
-            rank_c,
+            row_budget(posed, rank_c),
             opt_f=False,
             schedule=((12.0, 2.0), (4.0, 1.0)),
             max_nfev=30,
         )
-        rvec, tvec, pts = out["rvec"], out["translations"], out["points"]
+        rvec, tvec, pts = out["state"]
         pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
-        g = gather_image_correspondences(int(j), obs_c32, obs_i32, u64, pts)
+        g = gather_image_correspondences(int(j), obs_c32, obs_i32, u, pts)
         fraction = pose_inlier_fraction(
             cam0, quaternions_wxyz(rvec[j]), tvec[j], g["uv"], g["points"], 3.0
         )
@@ -6301,17 +6249,12 @@ def run_pipeline(
                             rvec,
                             tvec,
                             pts,
-                            posed,
-                            rank_c,
+                            row_budget(posed, rank_c),
                             opt_f=False,
                             schedule=((12.0, 2.0), (4.0, 1.0)),
                             max_nfev=30,
                         )
-                        rvec, tvec, pts = (
-                            out["rvec"],
-                            out["translations"],
-                            out["points"],
-                        )
+                        rvec, tvec, pts = out["state"]
                         inl = float(out["inlier_fraction"])
                         par = core_parallax(rvec, tvec, pts, posed, o_c, o_i)
                         print(
@@ -6542,9 +6485,9 @@ def run_pipeline(
         o_c, o_i, o_u, rank_o = att["wk"][0], att["wk"][1], att["wk"][2], att["wk"][5]
         posed = att["posed"]
         n_cl_w = att["n_cl"]
-        rank_c = cluster_rank(o_c, rank_o, n_cl_w)
         # The posed set is fixed across the grid, so every candidate's inlier
         # fraction is over the same denominator.
+        rows = row_budget(posed, cluster_rank(o_c, rank_o, n_cl_w))
         inls = []
         for f_try in f_grid:
             rv, tv = att["rvec"].copy(), att["tvec"] * (f_try / f_probe)
@@ -6557,8 +6500,7 @@ def run_pipeline(
                 rv,
                 tv,
                 p_t,
-                posed,
-                rank_c,
+                rows,
                 opt_f=False,
                 max_nfev=25,
             )
@@ -6896,6 +6838,7 @@ def run_pipeline(
         # move focal and structure, never the posed set), so every adjustment
         # below scores its inliers over the same denominator.
         rank_c = cluster_rank(obs_c, rank_o, n_cl_w)
+        rows = row_budget(posed, rank_c)
 
         # Focal scan on the widened geometry: per candidate, rescale the
         # translations (depth scale ~ f), retriangulate, staged fixed-f BA.
@@ -6915,13 +6858,11 @@ def run_pipeline(
                 rv_t,
                 tv_t,
                 p_t,
-                posed,
-                rank_c,
+                rows,
                 opt_f=False,
                 max_nfev=nfev,
             )
-            inl = float(out["inlier_fraction"])
-            return inl, f_try, out["rvec"], out["translations"], out["points"]
+            return float(out["inlier_fraction"]), f_try, *out["state"]
 
         # The coarse pass over the scan window (the lattice rungs nearest the
         # structure-free focal), in increasing focal.
@@ -7014,17 +6955,11 @@ def run_pipeline(
                 rvec,
                 tvec,
                 pts,
-                posed,
-                rank_c,
+                rows,
                 opt_f=True,
                 max_nfev=30,
             )
-            f, rvec, tvec, pts = (
-                out["focal"],
-                out["rvec"],
-                out["translations"],
-                out["points"],
-            )
+            f, (rvec, tvec, pts) = out["focal"], out["state"]
             inl = float(out["inlier_fraction"])
             # The release has to stay in the scan's basin, in BOTH directions.
             # Upward it is the affine collapse: on narrow or shallow geometry
