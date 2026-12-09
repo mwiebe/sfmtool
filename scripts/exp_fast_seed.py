@@ -89,7 +89,9 @@ _LOAD_CTX = {}
 # BA row budget: each bundle adjustment keeps rows from at most MAX_CL
 # clusters, at most OBS_PER_IMG per image, chosen by core's point subset
 # (`ba_selection`; specs/core/reconstruction/point-subset.md) among the posed
-# images, in GLOBAL admission-rank order (span-major, cluster-id tiebreak).
+# images, in GLOBAL admission-rank order (member count descending, cluster-id
+# tiebreak; the member count is the span, since a selection holds one member
+# per image in a cluster).
 # The global rank encodes the trusted quality order, whereas ranking by
 # IN-WINDOW span promotes junk-dominated high-span prefixes.  Covisibility,
 # factorization, resection, and triangulation are never budgeted — a capped
@@ -510,7 +512,9 @@ def bootstrap_module():
 def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None):
     """A cluster selection handle as the flat observation dict stage 1 solves
     on: one row per member, cluster ids dense in the handle's own numbering,
-    plus the global admission rank (span-major, cluster-id tiebreak).
+    plus the global admission rank (member count descending, cluster-id
+    tiebreak; the member count is the span here, since a selection holds one
+    member per image in a cluster).
 
     Every selection reaches the pipeline through here — the loader's initial
     admission and the hypothesis loop's coverage complements alike — so a
@@ -519,12 +523,11 @@ def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None)
     restriction never touches the image table, so every handle in the chain
     shares that image frame.
     """
-    starts_s = np.asarray(sel_h.cluster_starts, dtype=np.int64)
-    sizes = np.diff(starts_s)
+    sizes = np.diff(np.asarray(sel_h.cluster_starts, dtype=np.int64))
     n_sel = len(sizes)
-    order = np.lexsort((np.arange(n_sel), -sizes))
-    rank = np.empty(n_sel, np.int64)
-    rank[order] = np.arange(n_sel)
+    # The admission rank is the selection's member-count rank
+    # (specs/core/features/cluster-selection.md § "Orders").
+    rank = sel_h.cluster_member_count_rank()
     # The backbone's own geometry (.matches v6), stored float32 and widened
     # here because everything downstream solves in float64.  The shape is the
     # member's ABSOLUTE affine shape S: the map from the detector's canonical
@@ -535,11 +538,12 @@ def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None)
     shapes_raw = np.asarray(sel_h.member_affine_shapes(), dtype=np.float64)
     obs_c = np.repeat(np.arange(n_sel, dtype=np.int64), sizes)
     # MEMBER ORDER IS FIXED HERE, by content: every stage downstream reads the
-    # observation rows in this order, so the order the file lists a cluster's
-    # members in never reaches a solver (see `seed_camera.canonical_member_order`).
-    perm = seed_camera.canonical_member_order(
-        starts_s, sel_h.member_images, uv_raw, sel_h.reference_members
-    )
+    # observation rows in the selection's canonical member order (the cluster's
+    # reference member first, then by image index and keypoint position), so
+    # the order the file lists a cluster's members in never reaches a solver.
+    # A seed that read the file's order changed its candidates when only that
+    # order changed (specs/core/geometry/seed-hypothesis-loop-measurements.md).
+    perm = sel_h.canonical_member_order()
     uv_s = uv_raw[perm]
     shapes = shapes_raw[perm]
     out = {
@@ -1111,8 +1115,9 @@ def make_rung(
 @timed("load_clusters")
 def load_clusters():
     """Flat observation arrays of every usable cluster, plus each cluster's
-    global admission rank (span-major, cluster-id tiebreak) — the quality
-    ordering the per-BA row budget truncates against.
+    global admission rank (member count descending, cluster-id tiebreak; the
+    member count is the cluster's span here) — the quality ordering the per-BA
+    row budget truncates against.
 
     Everything geometric comes off the stored affines: the last column is the
     member's absolute keypoint position (.matches v4+) and the leading 2x2 its
@@ -1230,9 +1235,7 @@ def load_clusters():
         # The referee's arrays in the same canonical member order every
         # repackaged selection carries (the cluster column is unchanged by it).
         pos_v = np.asarray(sel_h.member_positions(), dtype=np.float64)
-        perm_v = seed_camera.canonical_member_order(
-            starts_s, m_img, pos_v, sel_h.reference_members
-        )
+        perm_v = sel_h.canonical_member_order()
         rung.vote_obs = (
             m_cl,
             m_img[perm_v],
