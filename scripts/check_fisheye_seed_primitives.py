@@ -713,24 +713,19 @@ def run_release_suite():
     rvec = Rotation.from_matrix(s["rot"]).as_rotvec()
     tvec = s["trans"] * scale
     pts0 = s["pts"] * scale
-    args = (
-        s["obs_c"],
-        s["obs_i"],
-        s["u"],
-        rvec,
-        tvec,
-        pts0,
-        f_start,
-        s["n_img"],
-        s["n_cl"],
-    )
-    f_fixed, _, _, _, _, _ = F.bundle_adjust(*args, opt_f=False)
+    # Every image is posed, and with no rank the step has no row budget, so
+    # each solve below is over every observation of the scene.
+    posed = np.ones(s["n_img"], bool)
+    args = (s["obs_c"], s["obs_i"], s["u"], rvec, tvec, pts0, posed)
+    fixed = F.adjust_point_subset(F.make_cam(f_start), *args, None, opt_f=False)
     check(
-        f_fixed == f_start,
+        fixed["focal"] == f_start,
         "opt_f = False leaves the equidistant focal bit-identical",
-        f"{f_fixed!r}",
+        f"{fixed['focal']!r}",
     )
-    f_free, rv_r, _tv_r, _pts_r, res, inl = F.bundle_adjust(*args, opt_f=True)
+    free = F.adjust_point_subset(F.make_cam(f_start), *args, None, opt_f=True)
+    f_free, rv_r, inl = free["focal"], free["rvec"], free["row_inlier_fraction"]
+    res = np.asarray(free["residual_norms"])
     err = abs(f_free - F_EQUI) / F_EQUI
     check(
         err < 0.01,
@@ -738,7 +733,9 @@ def run_release_suite():
         f"{f_start:.1f} -> {f_free:.2f} px (planted {F_EQUI:g}), err {100 * err:.2f}%",
     )
     check(
-        float(np.median(res[np.isfinite(res)])) < 0.05 and inl > 0.99,
+        bool(np.all(free["observation_in_adjustment"]))
+        and float(np.median(res[np.isfinite(res)])) < 0.05
+        and inl > 0.99,
         "the released solve fits the observations",
         f"median {np.median(res[np.isfinite(res)]):.3e} px, inlier<2px "
         f"{100 * inl:.1f}%",
@@ -747,6 +744,81 @@ def run_release_suite():
         (Rotation.from_rotvec(rv_r).inv() * Rotation.from_matrix(s["rot"])).magnitude()
     ).max()
     check(d_rot < 0.05, "the release did not bend the rotations", f"{d_rot:.2e} deg")
+
+    # The step against the kernel it runs.  Under the row budget, with no cap
+    # binding, the step is given every row of a cluster with two observations.
+    # It has to return what the kernel returns for those rows, bit for bit, as
+    # rotation vectors, and score them over every observation of the scene.
+    rank_o = -np.bincount(s["obs_c"], minlength=s["n_cl"])[s["obs_c"]].astype(float)
+    rank_c = F.cluster_rank(s["obs_c"], rank_o, s["n_cl"])
+    rows = np.bincount(s["obs_c"], minlength=s["n_cl"])[s["obs_c"]] >= 2
+    ref = B.bundle_adjust_one_camera(
+        F.make_cam(f_start),
+        B.quaternions_wxyz(rvec),
+        np.ascontiguousarray(tvec),
+        np.ascontiguousarray(pts0),
+        np.ascontiguousarray(s["u"][rows]),
+        s["obs_i"][rows].astype(np.uint32),
+        s["obs_c"][rows].astype(np.uint32),
+        opt_f=True,
+        schedule=[(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)],
+        max_iters=60,
+    )
+    res_ref = np.asarray(ref["residual_norms"])
+    out = F.adjust_point_subset(F.make_cam(f_start), *args, rank_c, opt_f=True)
+    res_step = np.asarray(out["residual_norms"])
+    check(
+        np.array_equal(np.asarray(out["observation_in_adjustment"]), rows)
+        and out["focal"] == ref["focal"]
+        and np.array_equal(
+            out["rvec"],
+            Rotation.from_quat(
+                np.asarray(ref["quaternions_wxyz"])[:, [1, 2, 3, 0]]
+            ).as_rotvec(),
+        )
+        and np.array_equal(out["translations"], ref["translations"])
+        and np.array_equal(out["points"], ref["points"], equal_nan=True)
+        and np.array_equal(res_step[rows], res_ref)
+        and bool(np.all(np.isposinf(res_step[~rows]))),
+        "the adjustment step returns the kernel's solve of the rows it selects",
+        f"{int(rows.sum())}/{n_obs} rows, f {out['focal']:.2f} px",
+    )
+    check(
+        out["inlier_denominator"] == n_obs
+        and out["inlier_fraction"] == float((res_ref < 2.0).sum() / n_obs)
+        and out["inlier_fraction"] > 0.9,
+        "its inlier fraction is over every observation of the posed images",
+        f"{100 * out['inlier_fraction']:.1f}% of {n_obs}",
+    )
+    # The per-image cap binds on the rows and on the denominator alike, and
+    # the rows it keeps are those of the clusters ranked first.
+    cap = 40
+    per_img = np.bincount(s["obs_i"], minlength=s["n_img"])
+    saved = F.OBS_PER_IMG
+    F.OBS_PER_IMG = cap
+    try:
+        capped = F.adjust_point_subset(F.make_cam(f_start), *args, rank_c, opt_f=False)
+    finally:
+        F.OBS_PER_IMG = saved
+    in_adj = np.asarray(capped["observation_in_adjustment"])
+    kept_img = np.bincount(s["obs_i"][in_adj], minlength=s["n_img"])
+    worst_kept = np.full(s["n_img"], -np.inf)
+    np.maximum.at(worst_kept, s["obs_i"][in_adj], rank_o[in_adj])
+    best_left = np.full(s["n_img"], np.inf)
+    np.minimum.at(best_left, s["obs_i"][~in_adj], rank_o[~in_adj])
+    check(
+        per_img.max() > cap
+        and kept_img.max() <= cap
+        and capped["inlier_denominator"] == int(np.minimum(per_img, cap).sum())
+        and capped["focal"] == f_start,
+        "the per-image row cap bounds the adjustment's rows and its denominator",
+        f"{int(in_adj.sum())} rows, at most {int(kept_img.max())} per image, "
+        f"denominator {capped['inlier_denominator']}",
+    )
+    check(
+        bool(np.all(worst_kept <= best_left)),
+        "the capped rows are those of the clusters ranked first in each image",
+    )
 
 
 def run_embed_suite():
