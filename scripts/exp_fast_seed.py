@@ -90,8 +90,8 @@ _LOAD_CTX = {}
 # clusters, at most OBS_PER_IMG per image, chosen by core's point subset
 # (`ba_selection`; specs/core/reconstruction/point-subset.md) among the posed
 # images, in GLOBAL admission-rank order (member count descending, cluster-id
-# tiebreak; the member count is the span, since a selection holds one member
-# per image in a cluster).
+# tiebreak; the member count is the span, since a selection holds at most one
+# member per image in a cluster).
 # The global rank encodes the trusted quality order, whereas ranking by
 # IN-WINDOW span promotes junk-dominated high-span prefixes.  Covisibility,
 # factorization, resection, and triangulation are never budgeted — a capped
@@ -513,8 +513,8 @@ def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None)
     """A cluster selection handle as the flat observation dict stage 1 solves
     on: one row per member, cluster ids dense in the handle's own numbering,
     plus the global admission rank (member count descending, cluster-id
-    tiebreak; the member count is the span here, since a selection holds one
-    member per image in a cluster).
+    tiebreak; the member count is the span here, since a selection holds at
+    most one member per image in a cluster).
 
     Every selection reaches the pipeline through here — the loader's initial
     admission and the hypothesis loop's coverage complements alike — so a
