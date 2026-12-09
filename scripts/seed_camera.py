@@ -8,7 +8,8 @@ coefficients -- that every camera the seed builds is made from, the
 model-generic depth and field tests taken against it, the member-order and
 relative-warp helpers the cluster loader in `scripts/exp_fast_seed.py` uses,
 `triangulate`, the one triangulation both scripts call, `quaternions_wxyz`,
-the one conversion of their poses to the form the core bindings take, the
+which converts the poses `triangulate` and the growth loops hold to the
+quaternions the core bindings take, the
 densification that triangulates every cluster at final poses, and the writers
 that put the result on disk (the final save and the debug seed snapshots).
 
