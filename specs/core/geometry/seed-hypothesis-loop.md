@@ -249,9 +249,9 @@ adjustment step returns
 ([reconstruction-growth.md](reconstruction-growth.md#the-adjustment-step)):
 the adjusted observations with a residual under 2 px, over the observations
 of the posed images that the adjustment's selection keeps when every cluster
-counts as triangulated. The seed's selection is at most 3000 clusters
-(`SFMTOOL_MAX_CL`) and 250 observations per image (`SFMTOOL_OBS_PER_IMG`), in
-admission-rank order. The posed set does not change during a scan or a
+counts as triangulated and a cluster seen in one posed image is kept too. The
+seed's selection is at most 3000 clusters (`SFMTOOL_MAX_CL`) and 250
+observations per image (`SFMTOOL_OBS_PER_IMG`), in admission-rank order. The posed set does not change during a scan or a
 release, so every focal is scored over the same denominator.
 
 **Lattice.** The scan's focals are rungs of one lattice per capture,
