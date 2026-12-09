@@ -7,9 +7,10 @@ Holds the per-run camera context -- image size, radial chart, focal, spline
 coefficients -- that every camera the seed builds is made from, the
 model-generic depth and field tests taken against it, the member-order and
 relative-warp helpers the cluster loader in `scripts/exp_fast_seed.py` uses,
-`triangulate`, the one triangulation both scripts call, the densification that
-triangulates every cluster at final poses, and the writers that put the result
-on disk (the final save and the debug seed snapshots).
+`triangulate`, the one triangulation both scripts call, `quaternions_wxyz`,
+the one conversion of their poses to the form the core bindings take, the
+densification that triangulates every cluster at final poses, and the writers
+that put the result on disk (the final save and the debug seed snapshots).
 
 The camera context here is the seed's ONLY one: `scripts/exp_fast_seed.py`
 re-exports `set_camera_context`, `camera_context`, `make_cam`,
@@ -29,6 +30,7 @@ from scipy.spatial.transform import Rotation
 from sfmtool.geometry import (
     CameraIntrinsics,
     bundle_adjust as _bundle_adjust,
+    triangulate_unplaced_points,
 )
 
 # The workspace the writers resolve image names and `.sift` paths against.
@@ -590,15 +592,29 @@ def seed_snapshot(
         return None
 
 
+def quaternions_wxyz(rot):
+    """World-to-camera rotations as WXYZ quaternions, which is how the core
+    bindings take a pose.
+
+    ``rot`` is one rotation vector ``(3,)``, ``(n, 3)`` rotation vectors or
+    ``(n, 3, 3)`` matrices; the result is ``(4,)`` for one rotation vector and
+    ``(n, 4)`` otherwise.  A row's quaternion does not depend on the other rows
+    it is converted with, so a pose converted alone and the same pose converted
+    in a batch give the same bits."""
+    rot = np.asarray(rot, dtype=np.float64)
+    rot = Rotation.from_matrix(rot) if rot.ndim == 3 else Rotation.from_rotvec(rot)
+    return np.ascontiguousarray(rot.as_quat()[..., [3, 0, 1, 2]])
+
+
 def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None):
     """Ray-midpoint triangulation of clusters from their posed observations.
 
-    The one triangulation the seed scripts share.  It is
+    The one triangulation the seed scripts share.  A cluster with two or more
+    observations in posed images gets the least-squares point of their rays,
+    and any other cluster is NaN.  No cheirality, angle or reprojection test is
+    applied.  Without ``fill`` it is
     ``sfmtool.reconstruction.triangulate_points`` in its observation form with
-    every rule off, which is the batch triangulation solve: a cluster with two
-    or more observations in posed images gets the least-squares point of their
-    rays, and any other cluster is NaN.  No cheirality, angle or reprojection
-    test is applied.
+    every rule off, which is the batch triangulation solve of every cluster.
 
     ``rot``/``tvec`` are canonical world->camera poses indexed by image, the
     rotations as ``(n_img, 3)`` rotation vectors or ``(n_img, 3, 3)`` matrices,
@@ -610,38 +626,50 @@ def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None)
     and the writer that reprojects it will cull most of it.
 
     ``fill`` is an existing ``(n_cl, 3)`` point array.  When given, only the
-    clusters whose row is NaN are solved, the result is written into that array
-    in place and the array is returned, so existing points are left untouched.
-    Without it a new array of every cluster is returned."""
-    from sfmtool.reconstruction import triangulate_points
-
+    clusters whose row is unplaced are solved, by core's
+    ``sfmtool.geometry.triangulate_unplaced_points``
+    (specs/core/geometry/reconstruction-growth.md, "Steps"); the result is
+    written into that array in place and the array is returned, so existing
+    points are left untouched.  That step reads a row as unplaced when its first
+    coordinate is not finite, and requires ``obs_c`` to be nondecreasing, which
+    every observation set the seed holds is: the loader numbers the clusters in
+    member order and a working set is a masked subset of it.  Without ``fill``
+    a new array of every cluster is returned."""
     posed = np.asarray(posed, dtype=bool)
-    sel = posed[obs_i]
-    if fill is not None:
-        missing = np.isnan(fill[:, 0])
-        sel = sel & missing[obs_c]
     # An unposed image's pose row is not a pose, so it is replaced by the
-    # identity: the binding checks every quaternion it is handed.
+    # identity: the bindings check every quaternion they read.
     quats = np.zeros((len(posed), 4))
     quats[:, 0] = 1.0
     if posed.any():
-        rot = np.asarray(rot)[posed]
-        rot = Rotation.from_matrix(rot) if rot.ndim == 3 else Rotation.from_rotvec(rot)
-        quats[posed] = rot.as_quat()[:, [3, 0, 1, 2]]
+        quats[posed] = quaternions_wxyz(np.asarray(rot)[posed])
+    camera = make_cam(f) if cam is None else cam
+    translations = np.ascontiguousarray(tvec, dtype=np.float64)
+    if fill is not None:
+        out = triangulate_unplaced_points(
+            camera,
+            np.ascontiguousarray(obs_c, dtype=np.uint32),
+            np.ascontiguousarray(obs_i, dtype=np.uint32),
+            np.ascontiguousarray(u, dtype=np.float64),
+            quats,
+            translations,
+            posed,
+            fill,
+        )
+        fill[...] = out["points"]
+        return fill
+    from sfmtool.reconstruction import triangulate_points
+
+    sel = posed[obs_i]
     out = triangulate_points(
         uv=np.ascontiguousarray(u[sel], dtype=np.float64),
         obs_image=np.ascontiguousarray(obs_i[sel], dtype=np.uint32),
         obs_point=np.ascontiguousarray(obs_c[sel], dtype=np.uint32),
-        camera=make_cam(f) if cam is None else cam,
+        camera=camera,
         quaternions_wxyz=quats,
-        translations=np.ascontiguousarray(tvec, dtype=np.float64),
+        translations=translations,
         n_points=int(n_cl),
     )
-    pts = np.ascontiguousarray(np.asarray(out["xyzw"])[:, :3])
-    if fill is None:
-        return pts
-    fill[missing] = pts[missing]
-    return fill
+    return np.ascontiguousarray(np.asarray(out["xyzw"])[:, :3])
 
 
 # ── Save as .sfmr ────────────────────────────────────────────────────────────

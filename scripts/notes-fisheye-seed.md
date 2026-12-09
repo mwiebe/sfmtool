@@ -55,12 +55,22 @@ ray-native versions of the three primitives everything else composes:
   the native binding accepts rays directly or needs a variant that
   skips the pinhole unprojection. Same for `refine_absolute_pose`
   (trimmed iterations) — its residual must become angular.
-- the pose refinement / `reproj_res_one` — angular residuals under the
-  camera context.
+- the pose refinement and the per-image reprojection residuals — angular
+  residuals under the camera context.
 
 The resection and its refinement are one script function,
 `resect_verified`, which calls core's
-`resect_pose`.
+`resect_pose`. The other steps of the growth loops (`_grow_one`, `widen`,
+`_ray_grow_local` and the rotation core's locked growth) are core's growth
+steps (`specs/core/geometry/reconstruction-growth.md` § "Steps"):
+`count_observations_of_finite_points` chooses the image to resect,
+`gather_image_correspondences` gives its 2D-3D rows,
+`pose_inlier_fraction` scores a pose at 3 px, and
+`triangulate_unplaced_points` (through `triangulate`'s `fill=` form) places
+the points that are still missing. The loops keep the policy: the gates, the
+blocked sets, the floors, the order and the bundle adjustments. They hold a
+pose as a rotation vector, and `seed_camera.quaternions_wxyz` converts it to
+the quaternion a step takes.
 
 **Measured scope note (2026-08-09):** the scripts' geometric core is
 already `CameraIntrinsics`-mediated — `make_cam` builds the camera
@@ -89,7 +99,8 @@ Landed: a `(model, focal)` camera context in both seed scripts, gated on
 `make_cam` building `SIMPLE_RADIAL_FISHEYE { k1 = 0 }` at the verdict's
 equidistant focal; `exp_fast_seed` hands the context to
 `seed_camera` before finalization. The three script primitives
-(`triangulate`, `resect_verified`, `reproj_res_one`) recover
+(`triangulate`, `resect_verified` and the per-image reprojection residuals,
+which are now core's `pose_inlier_fraction`) recover
 planted geometry to 1e-11 or better under that context on a synthetic
 equidistant scene with 117 observations past 90° —
 `scripts/check_fisheye_seed_primitives.py`. Pinhole byte-parity holds
@@ -1031,7 +1042,7 @@ pattern the whole chain should follow.
 
 | stage | verdict | how it gets the model right |
 | --- | --- | --- |
-| `dense_structure` / `triangulate` (its `fill=` form fills only the missing points) | **model-correct by delegation** | `sfmtool.reconstruction.triangulate_points` in its observation form with every rule off, which builds the rays through the `make_cam` camera and runs the `triangulate_batch` solve |
+| `dense_structure` / `triangulate` (its `fill=` form fills only the missing points) | **model-correct by delegation** | `sfmtool.reconstruction.triangulate_points` in its observation form with every rule off, which builds the rays through the `make_cam` camera and runs the `triangulate_batch` solve; the `fill=` form is `sfmtool.geometry.triangulate_unplaced_points`, the same solve of the unplaced points only |
 | `save_sfmr` surfel-frame solve | **model-correct** (Phase 4) | dual-armed on `fisheye_stage1()`; range + the camera's own 2×3 Jacobian |
 | `_cheirality_keep` (pre- and post-BA) | **model-correct** (Phase 4) | `_in_field` — the imaged cone, not the half-space |
 | `_reprojection_medians` / `_reprojection_cull_mask` | **model-correct by delegation** | native `reprojection_residuals` → `ray_to_pixel` |

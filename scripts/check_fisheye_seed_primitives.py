@@ -3,9 +3,10 @@
 
 """Phase-1/2/3a gate for the fisheye seed (``scripts/notes-fisheye-seed.md``).
 
-Drives the seed scripts' three geometric primitives — ``triangulate``
-(defined in ``seed_camera`` and re-exported by ``exp_fast_seed``) and
-``exp_fast_seed``'s ``resect_verified`` and ``reproj_res_one`` —
+Drives the seed scripts' geometric primitives — ``triangulate`` and
+``quaternions_wxyz`` (defined in ``seed_camera`` and re-exported by
+``exp_fast_seed``), ``exp_fast_seed``'s ``resect_verified``, and core's
+``pose_inlier_fraction`` at the poses ``quaternions_wxyz`` converts —
 over a synthetic equidistant scene with planted poses and points, under the fisheye camera
 context (``SFMTOOL_FISHEYE`` at zero knots, which is the equidistant map bit for
 bit -- see :func:`check_zero_knot_identity`).  The scene is deliberately built
@@ -51,6 +52,8 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
+
+from sfmtool.geometry import pose_inlier_fraction
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -387,7 +390,7 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
         "triangulate takes rotation matrices as well as rotation vectors",
     )
 
-    # ── resect_verified / reproj_res_one on one image ──────────────────────
+    # ── resect_verified / pose_inlier_fraction on one image ────────────────
     # The image with the most observations: the resection needs a consensus
     # of 12 among the rows left alone below.
     img = int(np.argmax(np.bincount(s["obs_i"], minlength=s["n_img"])))
@@ -447,12 +450,35 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
         "resect_verified gives no pose below a consensus of 12",
     )
 
-    res = np.asarray(F.reproj_res_one(cam, rv_true, tv_true, x_i, uv_i))
-    norms = np.linalg.norm(res, axis=1)
+    # The growth loops score a pose with core's ``pose_inlier_fraction`` at the
+    # quaternion ``quaternions_wxyz`` makes of their rotation vector.  At the
+    # planted pose every exact observation is inside a millionth of a pixel and
+    # the moved quarter is not; a conversion with its components in another
+    # order would give another rotation and score no row.
     check(
-        norms.max() < 1e-8,
-        "reproj_res_one is zero at the planted pose",
-        f"worst {norms.max():.3e} px over {len(norms)} obs",
+        F.quaternions_wxyz is B.quaternions_wxyz,
+        "exp_fast_seed and seed_camera share one quaternions_wxyz",
+    )
+    q_true = F.quaternions_wxyz(rv_true)
+    exact = pose_inlier_fraction(cam, q_true, tv_true, uv_i, x_i, 1e-6)
+    check(
+        exact == 1.0,
+        "pose_inlier_fraction scores every row at the planted pose's quaternion",
+        f"inlier fraction {exact:.4f} at 1e-6 px over {len(uv_i)} obs",
+    )
+    partial = pose_inlier_fraction(cam, q_true, tv_true, uv_bad, x_i, 3.0)
+    check(
+        partial == float((~moved).mean()),
+        "pose_inlier_fraction scores the share of rows left alone",
+        f"inlier fraction {partial:.4f}, unmoved share {(~moved).mean():.4f}",
+    )
+    batch = F.quaternions_wxyz(rvec)
+    from_matrices = F.quaternions_wxyz(s["rot"])
+    check(
+        batch.shape == from_matrices.shape == (s["n_img"], 4)
+        and np.array_equal(batch[img], F.quaternions_wxyz(rvec[img]))
+        and np.abs((batch * from_matrices).sum(axis=1)).min() > 1 - 1e-12,
+        "quaternions_wxyz converts a pose alone, in a batch and from a matrix",
     )
 
 

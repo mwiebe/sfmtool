@@ -59,10 +59,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from sfmtool.geometry import (
-    resect_pose,
+    count_observations_of_finite_points,
     factorize_affine,
-    inlier_fraction as _inlier_fraction,
-    reprojection_residuals as _reprojection_residuals,
+    gather_image_correspondences,
+    pose_inlier_fraction,
+    resect_pose,
 )
 from sfmtool.reconstruction import select_point_subset_of_tracks
 
@@ -334,7 +335,7 @@ def timings_block():
 #
 # What Phase 1 buys: every geometric primitive here reaches its camera through
 # ``make_cam``, so ``triangulate``, ``resect_verified``,
-# ``reproj_res_one`` and the native BA all become equidistant under the
+# ``pose_inlier_fraction`` and the native BA all become equidistant under the
 # context, and the native kernels behind them are model-generic including at
 # theta >= 90 deg (audited, with Rust tests).  Phase 2 replaced the
 # pinhole-specific ESTIMATORS (affine factorization, pair parallax, rotation
@@ -363,8 +364,12 @@ make_cam = seed_camera.make_cam
 fisheye_stage1 = seed_camera.fisheye_stage1
 # The one triangulation of the seed scripts, shared with the writers: clusters
 # from their posed observations, or only the clusters still missing a point
-# (``fill=``).
+# (``fill=``, core's ``triangulate_unplaced_points``).
 triangulate = seed_camera.triangulate
+# The growth loops below hold a pose as a rotation vector and core's growth
+# steps (specs/core/geometry/reconstruction-growth.md, "Steps") take a WXYZ
+# quaternion; this is the one conversion.
+quaternions_wxyz = seed_camera.quaternions_wxyz
 
 # ── Equidistant focal band (scripts/notes-fisheye-seed.md, Phase 3) ──────────
 #
@@ -1929,20 +1934,20 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
     that the structure it resects against came from ray-space geometry.
     Mutates and returns ``(rvec, tvec, used, pts)``."""
     cam = make_cam(f)
+    lc32, li32, lu64 = _step_arrays(lc, li, lu)
     pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
     blocked = set()
     while True:
-        cand = ~used[li] & ~np.isnan(pts[lc, 0])
-        if not cand.any():
-            break
-        cnt = np.bincount(li[cand], minlength=len(used))
+        cnt = count_observations_of_finite_points(
+            lc32, li32, pts, len(used), images=~used
+        )
         for k in blocked:
             cnt[k] = 0
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
-        s = (li == j) & ~np.isnan(pts[lc, 0])
-        found = resect_verified(cam, lu[s], pts[lc[s]])
+        g = gather_image_correspondences(j, lc32, li32, lu64, pts)
+        found = resect_verified(cam, g["uv"], g["points"])
         if found is None or found[2] < gate:
             blocked.add(j)
             continue
@@ -2266,6 +2271,8 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     posed[sa] = posed[sb] = True
     tvec[sb] = pose["tvec"]
 
+    cam = make_cam(f)
+    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
     pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f)
     # Rotation-locked translation growth over the skeleton, most-supported
     # first; an image whose locked resection fails simply stays unposed and
@@ -2275,15 +2282,16 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
         skeleton = np.ones(n_img, bool)
         for i in abs_rot:
             skeleton[i] = False
-        cand = ~posed[obs_i] & ~np.isnan(pts[obs_c, 0])
-        cnt = np.bincount(obs_i[cand], minlength=n_img)
+        cnt = count_observations_of_finite_points(
+            obs_c32, obs_i32, pts, n_img, images=~posed
+        )
         cnt[skeleton] = 0
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
-        s = (obs_i == j) & ~np.isnan(pts[obs_c, 0])
-        q = Rotation.from_rotvec(rvec[j]).as_quat()[[3, 0, 1, 2]]
-        out = resect_locked(make_cam(f), q, pts[obs_c[s]], u[s])
+        g = gather_image_correspondences(j, obs_c32, obs_i32, u64, pts)
+        q = quaternions_wxyz(rvec[j])
+        out = resect_locked(cam, q, g["points"], g["uv"])
         if out is None:
             if RESECT_TRACE:
                 print(f"    [resect img {j}: failed, dropped from the skeleton]")
@@ -2303,8 +2311,9 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
             )
         tvec[j] = np.asarray(out["translation"])
         posed[j] = True
-        res = reproj_res_one(make_cam(f), rvec[j], tvec[j], pts[obs_c[s]], u[s])
-        accepted.append(_inlier_fraction(res, 3.0))
+        accepted.append(
+            pose_inlier_fraction(cam, q, tvec[j], g["uv"], g["points"], 3.0)
+        )
         pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f)
     if int(posed.sum()) < 3:
         return None
@@ -2834,22 +2843,16 @@ def resect_verified(cam, uv, x_pts):
     return rv, np.asarray(out["translation"]), float(out["inlier_fraction"])
 
 
-def reproj_res_one(cam, rvec_i, tvec_i, x_pts, uv):
-    """(proj - obs) pixel residuals of one image's points under one canonical
-    world->camera pose, via the native ``reprojection_residuals`` kernel.  A
-    behind-camera observation gets 1e6 on its x component, so it is
-    never an inlier.  Returns an (N, 2) array."""
-    q = Rotation.from_rotvec(rvec_i).as_quat()[[3, 0, 1, 2]][None, :]
-    n = len(uv)
-    return _reprojection_residuals(
-        cam,
-        q,
-        np.ascontiguousarray(tvec_i, dtype=np.float64)[None, :],
-        np.ascontiguousarray(x_pts, dtype=np.float64),
-        np.ascontiguousarray(uv, dtype=np.float64),
-        np.zeros(n, np.uint32),
-        np.arange(n, dtype=np.uint32),
-        1e6,
+def _step_arrays(obs_c, obs_i, u):
+    """An observation set in the form core's growth steps take
+    (specs/core/geometry/reconstruction-growth.md, "Steps"): the cluster and
+    image indexes as contiguous ``uint32`` arrays and the pixels as contiguous
+    ``float64``.  The script holds the indexes as ``int64``, so a loop converts
+    them once, before its first step."""
+    return (
+        np.ascontiguousarray(obs_c, dtype=np.uint32),
+        np.ascontiguousarray(obs_i, dtype=np.uint32),
+        np.ascontiguousarray(u, dtype=np.float64),
     )
 
 
@@ -3045,18 +3048,20 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
     pts[cl_ids] = p_w
 
     cam0 = make_cam(f0)
+    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
 
     accepted, blocked, since_ba = [], set(), 0
     while posed.sum() < cap:
-        cand = ~posed[obs_i] & ~np.isnan(pts[obs_c, 0])
-        cnt = np.bincount(obs_i[cand], minlength=n_img)
+        cnt = count_observations_of_finite_points(
+            obs_c32, obs_i32, pts, n_img, images=~posed
+        )
         for j in blocked:
             cnt[j] = 0
         i = int(np.argmax(cnt))
         if cnt[i] < 6:
             break
-        s = (obs_i == i) & ~np.isnan(pts[obs_c, 0])
-        found = resect_verified(cam0, u[s], pts[obs_c[s]])
+        g = gather_image_correspondences(i, obs_c32, obs_i32, u64, pts)
+        found = resect_verified(cam0, g["uv"], g["points"])
         if found is None or (accepted and found[2] < 0.35 * float(np.median(accepted))):
             blocked.add(i)
             continue
@@ -3132,12 +3137,14 @@ def widen(
     farthest-first.
     """
     cam0 = make_cam(f0)
+    obs_c32, obs_i32, u64 = _step_arrays(obs_c, obs_i, u)
 
     rejected = set()
     accepted = []
     for _rung in range(rungs):
-        valid = ~np.isnan(pts[obs_c, 0])
-        cnt = np.bincount(obs_i[~posed[obs_i] & valid], minlength=n_img)
+        cnt = count_observations_of_finite_points(
+            obs_c32, obs_i32, pts, n_img, images=~posed
+        )
         for j in rejected:
             cnt[j] = 0
         pool = np.nonzero((cnt >= POOL_FLOOR) & ~posed)[0]
@@ -3153,8 +3160,8 @@ def widen(
             pool = pool[np.unique(np.geomspace(1, len(pool), 20).astype(int) - 1)]
         hit = None
         for j in pool:
-            s = (obs_i == j) & valid
-            found = resect_verified(cam0, u[s], pts[obs_c[s]])
+            g = gather_image_correspondences(int(j), obs_c32, obs_i32, u64, pts)
+            found = resect_verified(cam0, g["uv"], g["points"])
             # Relative gate (like core growth): an absolute floor rejects
             # every candidate when the probe focal is far from true and the
             # whole fit sits at a low but consistent inlier level.
@@ -3192,9 +3199,11 @@ def widen(
             max_nfev=30,
         )
         pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f0, fill=pts)
-        s = (obs_i == j) & ~np.isnan(pts[obs_c, 0])
-        res = reproj_res_one(cam0, rvec[j], tvec[j], pts[obs_c[s]], u[s])
-        if _inlier_fraction(res, 3.0) < gate:
+        g = gather_image_correspondences(int(j), obs_c32, obs_i32, u64, pts)
+        fraction = pose_inlier_fraction(
+            cam0, quaternions_wxyz(rvec[j]), tvec[j], g["uv"], g["points"], 3.0
+        )
+        if fraction < gate:
             rvec, tvec, pts, posed = saved
             rejected.add(int(j))
         else:
