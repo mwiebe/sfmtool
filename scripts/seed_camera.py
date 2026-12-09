@@ -469,9 +469,7 @@ def dense_structure(all_c, all_i, all_u, f, rvec, tvec, pts, posed, quiet=False)
     (the pose-only save had none). A low inlier fraction means the poses/focal
     do not yield consistent multi-view structure even where the poses
     similarity-align to a reference."""
-    pts = triangulate(
-        all_c, all_i, all_u, rvec, tvec, posed, len(pts), f, fill=pts.copy()
-    )
+    pts = triangulate(all_c, all_i, all_u, rvec, tvec, posed, len(pts), f, fill=pts)
     ok = posed[all_i] & ~np.isnan(pts[:, 0])[all_c]
     res = np.full(len(all_c), np.inf)
     if ok.any():
@@ -635,13 +633,13 @@ def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None)
     ``fill`` is an existing ``(n_cl, 3)`` point array.  When given, only the
     clusters whose row is unplaced are solved, by core's
     ``sfmtool.geometry.triangulate_unplaced_points``
-    (specs/core/geometry/reconstruction-growth.md, "Steps"); the result is
-    written into that array in place and the array is returned, so existing
-    points are left untouched.  That step reads a row as unplaced when its first
-    coordinate is not finite, and requires ``obs_c`` to be nondecreasing, which
-    every observation set the seed holds is: the loader numbers the clusters in
-    member order and a working set is a masked subset of it.  Without ``fill``
-    a new array of every cluster is returned."""
+    (specs/core/geometry/reconstruction-growth.md, "Steps"), and the step's
+    array is returned: the existing points with the solved rows filled in.
+    ``fill`` itself is not written.  That step reads a row as unplaced when its
+    first coordinate is not finite, and requires ``obs_c`` to be nondecreasing,
+    which every observation set the seed holds is: the loader numbers the
+    clusters in member order and a working set is a masked subset of it.
+    Without ``fill`` a new array of every cluster is returned."""
     posed = np.asarray(posed, dtype=bool)
     # An unposed image's pose row is not a pose, so it is replaced by the
     # identity: the bindings check every quaternion they read.
@@ -652,7 +650,7 @@ def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None)
     camera = make_cam(f) if cam is None else cam
     translations = np.ascontiguousarray(tvec, dtype=np.float64)
     if fill is not None:
-        out = triangulate_unplaced_points(
+        return triangulate_unplaced_points(
             camera,
             np.ascontiguousarray(obs_c, dtype=np.uint32),
             np.ascontiguousarray(obs_i, dtype=np.uint32),
@@ -661,9 +659,7 @@ def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None)
             translations,
             posed,
             fill,
-        )
-        fill[...] = out["points"]
-        return fill
+        )["points"]
     from sfmtool.reconstruction import triangulate_points
 
     sel = posed[obs_i]
