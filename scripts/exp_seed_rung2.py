@@ -2956,27 +2956,24 @@ def structure_module():
     return structure
 
 
-def match_graph(names, obs_c, obs_i, obs_f, obs_uv):
+def match_graph(names, obs_c, obs_i, obs_f, obs_uv, rank):
     """A capture's cluster rows as the flat table a re-seat joins on.
 
     The ``obs_*`` arrays are one row per cluster member, GROUPED BY CLUSTER as
     the match file stores them.  What this adds is the two orderings the
     densification reads: the rows of one image, and the ADMISSION RANK of one
-    cluster -- span-major with the cluster id to break a tie, which is the
-    quality ordering `exp_fast_seed`'s loader states and the order a scaffold
-    is admitted in.  Everything stays in the file's own index frame, so one
-    table serves every member of the capture.
+    cluster.  ``rank`` is that rank, one entry per cluster: the selection's
+    member-count rank (member count descending, the cluster id to break a tie),
+    which is the quality ordering `exp_fast_seed`'s loader states and the
+    order a scaffold is admitted in.  The member count is the cluster's span,
+    since a selection holds one member per image in a cluster.  Everything
+    stays in the file's own index frame, so one table serves every member of
+    the capture.
     """
     obs_c = np.asarray(obs_c, dtype=np.int64)
     obs_i = np.asarray(obs_i, dtype=np.int64)
     n_cl = int(obs_c[-1]) + 1 if len(obs_c) else 0
     cstart = np.searchsorted(obs_c, np.arange(n_cl + 1))
-    sizes = np.diff(cstart)
-    # Span descending, cluster id ascending among ties: a stable lexsort of the
-    # negated spans is exactly that, so the order is a function of the file.
-    order = np.lexsort((np.arange(n_cl), -sizes))
-    rank = np.empty(n_cl, np.int64)
-    rank[order] = np.arange(n_cl)
     rows = np.argsort(obs_i, kind="stable")
     names = [str(n).replace("\\", "/") for n in names]
     return {
@@ -2988,7 +2985,7 @@ def match_graph(names, obs_c, obs_i, obs_f, obs_uv):
         "obs_f": np.asarray(obs_f, dtype=np.int64),
         "obs_uv": np.asarray(obs_uv, dtype=np.float64),
         "cstart": cstart,
-        "rank": rank,
+        "rank": np.asarray(rank, dtype=np.int64),
         # The rows of one image, so a per-frame reading costs that frame's own
         # rows rather than a pass over the capture.
         "rows": rows,
@@ -3024,6 +3021,7 @@ def capture_match_graph(matches_path):
         sel.member_images,
         sel.member_features,
         sel.member_positions(),
+        sel.cluster_member_count_rank(),
     )
     _MATCH_GRAPHS[key] = got
     return got

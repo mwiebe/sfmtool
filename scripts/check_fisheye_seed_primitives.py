@@ -1310,19 +1310,25 @@ def _densify_graph(R2, members, n_img):
 
     ``members`` is one image list per cluster, in cluster order, which is how a
     match file stores its rows.  The feature index is synthetic and unique per
-    row, because the join reads it as an identity and as nothing else."""
+    row, because the join reads it as an identity and as nothing else.  The
+    rank is the one a selection of these rows states: member count descending,
+    the cluster id to break a tie."""
     obs_c, obs_i, obs_f = [], [], []
     for c, images in enumerate(members):
         for i in sorted(images):
             obs_c.append(c)
             obs_i.append(i)
             obs_f.append(100 * c + i)
+    by_count = sorted(range(len(members)), key=lambda c: (-len(members[c]), c))
+    rank = np.empty(len(members), np.int64)
+    rank[by_count] = np.arange(len(members))
     return R2.match_graph(
         [f"f{i:02d}" for i in range(n_img)],
         obs_c,
         obs_i,
         obs_f,
         np.zeros((len(obs_c), 2)),
+        rank,
     )
 
 

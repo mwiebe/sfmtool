@@ -1889,6 +1889,14 @@ sentinel and the selection reads that as unrefinable.
 > `scripts/` names `seed-restricted.matches`. The one cluster loader is
 > `exp_fast_seed.load_clusters`._
 
+> _Status (2026-12-08): the loader reads its two orderings from the selection
+> handle rather than computing them: the member order is
+> `MatchesFile.canonical_member_order()` and the admission rank (`adm_rank`) is
+> `MatchesFile.cluster_member_count_rank()`
+> (`specs/core/features/cluster-selection.md` § "Orders").
+> `seed_camera.canonical_member_order` is deleted, and
+> `exp_seed_rung2.match_graph` takes the rank as an argument._
+
 Cluster ids downstream are the restricted file's own. Nothing after the stage
 names a cluster of the workspace's matches file, and the derived file records no
 cross-numbering correspondence. Nothing measured per cluster before the stage
