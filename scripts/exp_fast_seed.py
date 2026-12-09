@@ -3232,8 +3232,7 @@ def localize_anchors(names, sub, rvec, tvec, f0, pts_a, tr_a, tr_img, tr_feat):
     from sfmtool.sift.file import get_sift_path_for_image
 
     sub_names = [names[int(g)] for g in sub]
-    q = Rotation.from_rotvec(rvec[sub]).as_quat()[:, [3, 0, 1, 2]]
-    views = CameraViews([make_cam(f0)], q, tvec[sub])
+    views = CameraViews([make_cam(f0)], quaternions_wxyz(rvec[sub]), tvec[sub])
     ws = WS.resolve()
     # Per-observation keypoint scale (the norm of the affine shape's first
     # column — the same value extent="feature_size" reads from the .sift
@@ -3348,10 +3347,9 @@ def compare_to_reference(names, rvec, tvec, f_est, mask):
         rs = Rotation.from_quat(np.asarray(qs)[order][:, [1, 2, 3, 0]]).as_matrix()
         return -np.einsum("nij,ni->nj", rs, np.asarray(ts)[order]), rs
 
-    q_wxyz = Rotation.from_rotvec(rvec).as_quat()[:, [3, 0, 1, 2]]
     ei = np.array([names.index(n) for n in common])
     ri = np.array([ref_names.index(n) for n in common])
-    c_est, r_est = centers_rots(q_wxyz, tvec, ei)
+    c_est, r_est = centers_rots(quaternions_wxyz(rvec), tvec, ei)
     c_ref, r_ref = centers_rots(ref.quaternions_wxyz, ref.translations, ri)
 
     # Gauge rotation from the rotations: argmin_g sum ||R_est_i g - R_ref_i||.

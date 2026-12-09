@@ -763,9 +763,7 @@ def save_sfmr(
     # right-multiplies the world->camera rotations (R_int·Wᵀ); the camera-frame
     # translation is unchanged.
     rot_int = Rotation.from_rotvec(rvec).as_matrix()
-    q_can = Rotation.from_matrix(
-        world_rotate_w(rot_int.reshape(-1, 3)).reshape(-1, 3, 3)
-    ).as_quat()[:, [3, 0, 1, 2]]
+    q_can = quaternions_wxyz(world_rotate_w(rot_int.reshape(-1, 3)).reshape(-1, 3, 3))
     t_can = tvec
     p_can = world_rotate_w(positions)
     # The seed triangulates finite points only, so every row is w = 1; the
