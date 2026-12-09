@@ -345,7 +345,7 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
         "triangulate leaves a cluster with fewer than two observations NaN",
         f"n = {int((~seen).sum())}",
     )
-    # The fill form: only the missing rows are solved, in place.
+    # The fill form: only the missing rows are solved, in a new array.
     part = tri.copy()
     gone = np.zeros(s["n_cl"], bool)
     gone[::3] = True
@@ -363,7 +363,8 @@ def run_suite(label, model, focal, shell, rig, theta_max, min_behind, n_pt=160):
         fill=part,
     )
     check(
-        filled is part
+        filled is not part
+        and np.isnan(part[gone]).all()
         and np.array_equal(filled[gone], tri[gone], equal_nan=True)
         and np.array_equal(filled[~gone], tri[~gone] + 1.0, equal_nan=True),
         "triangulate(fill=) solves the missing rows and leaves the others",
