@@ -276,8 +276,11 @@ moves by less than half a step from its nearest rung moves no scanned focal,
 and two votes either side of a midpoint scan windows that share 4 rungs.
 The commit bar's spread is measured over this window.
 
-**Extension.** The release's scan evaluates the window at a light
-adjustment budget. When the best rung is at an end of the window, the scan
+**Extension.** The release's scan starts from the window's readings at a
+light adjustment budget. They are the readings the commit bar's spread is
+measured over, from the same poses, posed set, selection and budget, so an
+attempt whose spread was measured keeps them and the release does not
+evaluate the window again. When the best rung is at an end of the window, the scan
 adds the next rung past that end and repeats, until the best rung is
 interior, 3 rungs have been added on that side, or the band ends. A window
 that only sat too low or too high is extended past its peak this way.
