@@ -713,18 +713,19 @@ def run_release_suite():
     rvec = Rotation.from_matrix(s["rot"]).as_rotvec()
     tvec = s["trans"] * scale
     pts0 = s["pts"] * scale
-    # Every image is posed, and with no rank the step has no row budget, so
-    # each solve below is over every observation of the scene.
+    # Every image is posed, and `all_rows` sets no row budget, so each solve
+    # below is over every observation of the scene.
     posed = np.ones(s["n_img"], bool)
-    args = (s["obs_c"], s["obs_i"], s["u"], rvec, tvec, pts0, posed)
-    fixed = F.adjust_point_subset(F.make_cam(f_start), *args, None, opt_f=False)
+    args = (s["obs_c"], s["obs_i"], s["u"], rvec, tvec, pts0)
+    every = F.all_rows(posed)
+    fixed = F.adjust_point_subset(F.make_cam(f_start), *args, every, opt_f=False)
     check(
         fixed["focal"] == f_start,
         "opt_f = False leaves the equidistant focal bit-identical",
         f"{fixed['focal']!r}",
     )
-    free = F.adjust_point_subset(F.make_cam(f_start), *args, None, opt_f=True)
-    f_free, rv_r, inl = free["focal"], free["rvec"], free["row_inlier_fraction"]
+    free = F.adjust_point_subset(F.make_cam(f_start), *args, every, opt_f=True)
+    f_free, rv_r, inl = free["focal"], free["rvec"], free["inlier_count"] / n_obs
     res = np.asarray(free["residual_norms"])
     err = abs(f_free - F_EQUI) / F_EQUI
     check(
@@ -765,7 +766,8 @@ def run_release_suite():
         max_iters=60,
     )
     res_ref = np.asarray(ref["residual_norms"])
-    out = F.adjust_point_subset(F.make_cam(f_start), *args, rank_c, opt_f=True)
+    budget = F.row_budget(posed, rank_c)
+    out = F.adjust_point_subset(F.make_cam(f_start), *args, budget, opt_f=True)
     res_step = np.asarray(out["residual_norms"])
     check(
         np.array_equal(np.asarray(out["observation_in_adjustment"]), rows)
@@ -797,7 +799,9 @@ def run_release_suite():
     saved = F.OBS_PER_IMG
     F.OBS_PER_IMG = cap
     try:
-        capped = F.adjust_point_subset(F.make_cam(f_start), *args, rank_c, opt_f=False)
+        capped = F.adjust_point_subset(
+            F.make_cam(f_start), *args, F.row_budget(posed, rank_c), opt_f=False
+        )
     finally:
         F.OBS_PER_IMG = saved
     in_adj = np.asarray(capped["observation_in_adjustment"])
