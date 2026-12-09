@@ -663,7 +663,11 @@ cost's own optimum sits near the verdict. What holds the reported focal at
 159.06 is the release loop's keep-best rule, whose metric is inlier-under-2px
 over the fixed budget denominator (the `inlier_fraction` of core's adjustment
 step, `bundle_adjust_point_subset`, which the script calls through
-`adjust_point_subset` for every bundle adjustment: the step chooses the rows
+`adjust_point_subset`, and for the fixed-focal evaluations of a focal scan
+through `adjust_at_focals`, which calls core's adjustment step at several
+focals, `bundle_adjust_point_subset_at_focals`
+(`specs/core/geometry/reconstruction-growth.md` § "The adjustment step at
+several focals"): the step chooses the rows
 under the row budget, adjusts, and counts the inliers over the rows the same
 budget keeps of every observation in the posed images), and that metric
 prefers the larger focal
