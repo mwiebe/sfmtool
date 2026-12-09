@@ -278,6 +278,17 @@ def make_cam_bspline(f, coeffs, d_max):
     return make_cam(f, coeffs=coeffs, d_max=d_max)
 
 
+def focal_and_spline(camera):
+    """``(focal, bspline_coefficients)`` of a camera: what the seed reads off
+    the camera an adjustment solved.  The coefficients are an empty array for
+    a model with no spline."""
+    params = camera.parameters
+    n_coeffs = int(params.get("bspline_coeff_count", 0.0))
+    return float(params["focal_length"]), np.array(
+        [params[f"bspline_c{i}"] for i in range(n_coeffs)], dtype=np.float64
+    )
+
+
 def bundle_adjust_one_camera(
     camera,
     quaternions_wxyz,
@@ -315,12 +326,7 @@ def bundle_adjust_one_camera(
         free_points_cross=free_points_cross,
         **kwargs,
     )
-    params = out["cameras"][0].parameters
-    n_coeffs = int(params.get("bspline_coeff_count", 0.0))
-    out["focal"] = float(params["focal_length"])
-    out["bspline_coefficients"] = np.array(
-        [params[f"bspline_c{i}"] for i in range(n_coeffs)], dtype=np.float64
-    )
+    out["focal"], out["bspline_coefficients"] = focal_and_spline(out["cameras"][0])
     return out
 
 
