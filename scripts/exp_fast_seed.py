@@ -60,6 +60,7 @@ from scipy.spatial.transform import Rotation
 
 from sfmtool.geometry import (
     bundle_adjust_point_subset,
+    bundle_adjust_point_subset_at_focals,
     count_observations_of_finite_points,
     factorize_affine,
     gather_image_correspondences,
@@ -2860,6 +2861,16 @@ def all_rows(posed):
     }
 
 
+# The trim and loss scale, in pixels, of each round of a budgeted adjustment.
+ADJUST_SCHEDULE = ((50.0, 5.0), (12.0, 2.0), (4.0, 1.0))
+
+
+def _rotation_vectors(quaternions):
+    """The rotation vectors of the ``(n, 4)`` WXYZ quaternions an adjustment
+    returns."""
+    return Rotation.from_quat(np.asarray(quaternions)[:, [1, 2, 3, 0]]).as_rotvec()
+
+
 def adjust_point_subset(
     cam,
     obs_c,
@@ -2871,10 +2882,11 @@ def adjust_point_subset(
     rows,
     opt_f,
     opt_distortion=False,
-    schedule=((50.0, 5.0), (12.0, 2.0), (4.0, 1.0)),
+    schedule=ADJUST_SCHEDULE,
     max_nfev=60,
 ):
-    """Every bundle adjustment of the seed: core's adjustment step
+    """Every bundle adjustment of the seed but the fixed-focal evaluations of a
+    focal scan, which ``adjust_at_focals`` makes: core's adjustment step
     (``sfmtool.geometry.bundle_adjust_point_subset``, whose docstring describes
     the selection, the solve and the returned dict) on the script's
     rotation-vector poses, under ``cam``.  ``rows`` holds the step's selection
@@ -2900,9 +2912,7 @@ def adjust_point_subset(
         min_obs=12,
         inlier_px=2.0,
     )
-    out["rvec"] = Rotation.from_quat(
-        np.asarray(out["quaternions_wxyz"])[:, [1, 2, 3, 0]]
-    ).as_rotvec()
+    out["rvec"] = _rotation_vectors(out["quaternions_wxyz"])
     out["state"] = (out["rvec"], out["translations"], out["points"])
     out["focal"], out["bspline_coefficients"] = seed_camera.focal_and_spline(
         out["camera"]
@@ -2915,6 +2925,54 @@ def adjust_point_subset(
             f"inl<2 {out['inlier_count'] / max(n_rows, 1):.3f}]"
         )
     return out
+
+
+def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max_nfev):
+    """The fixed-focal evaluations of a focal scan: core's adjustment step at
+    several focals (``sfmtool.geometry.bundle_adjust_point_subset_at_focals``;
+    specs/core/geometry/reconstruction-growth.md, "The adjustment step at
+    several focals") on the script's rotation-vector poses.
+
+    ``rvec`` and ``tvec`` are poses solved at the focal ``f_ref``.  For each
+    focal of ``focals``, under the context camera at that focal, the step
+    multiplies the translations by the focal over ``f_ref``, triangulates each
+    of the ``n_cl`` clusters again from its observations in the posed images,
+    and adjusts poses and points with the camera held, in the rounds of
+    ``ADJUST_SCHEDULE`` with at most ``max_nfev`` iterations each.  ``rows`` is
+    ``row_budget(posed, rank_c)``, whose ``images`` entry is the posed mask.
+    The focals are evaluated in parallel, and each result is what evaluating
+    that focal alone gives.  No argument is changed.
+
+    Returns, per focal in the order given, the tuple ``(inlier fraction,
+    focal, rvec, translations, points)`` of the adjusted state."""
+    outs = bundle_adjust_point_subset_at_focals(
+        [make_cam(f) for f in focals],
+        make_cam(f_ref),
+        *_step_indexes(obs_c, obs_i),
+        u,
+        quaternions_wxyz(rvec),
+        np.ascontiguousarray(tvec, dtype=np.float64),
+        int(n_cl),
+        **rows,
+        opt_f=False,
+        opt_distortion=False,
+        free_points_cross=False,
+        schedule=[(float(t), float(s)) for t, s in ADJUST_SCHEDULE],
+        max_iters=max_nfev,
+        min_track=2,
+        min_obs=12,
+        inlier_px=2.0,
+    )
+    return [
+        (
+            float(out["inlier_fraction"]),
+            f,
+            _rotation_vectors(out["quaternions_wxyz"]),
+            out["translations"],
+            out["points"],
+        )
+        for f, out in zip(focals, outs, strict=True)
+    ]
 
 
 def window_seed_adjust(f, obs_c, obs_i, u, rvec, tvec, pts, posed):
@@ -6462,23 +6520,10 @@ def run_pipeline(
         # The posed set is fixed across the grid, so every candidate's inlier
         # fraction is over the same denominator.
         rows = row_budget(posed, cluster_rank(o_c, rank_o, n_cl_w))
-        inls = []
-        for f_try in f_grid:
-            rv, tv = att["rvec"].copy(), att["tvec"] * (f_try / f_probe)
-            p_t = triangulate(o_c, o_i, o_u, rv, tv, posed, n_cl_w, f_try)
-            out = adjust_point_subset(
-                make_cam(f_try),
-                o_c,
-                o_i,
-                o_u,
-                rv,
-                tv,
-                p_t,
-                rows,
-                opt_f=False,
-                max_nfev=25,
-            )
-            inls.append(float(out["inlier_fraction"]))
+        scan = adjust_at_focals(
+            f_grid, f_probe, o_c, o_i, o_u, att["rvec"], att["tvec"], n_cl_w, rows, 25
+        )
+        inls = [c[0] for c in scan]
         # The grid's own peak, kept on the outcome: the ladder's evidence needs
         # a focal for an attempt that has not released one yet, and this is the
         # attempt's best fixed-f answer measured on its own geometry.
@@ -6814,39 +6859,25 @@ def run_pipeline(
         rank_c = cluster_rank(obs_c, rank_o, n_cl_w)
         rows = row_budget(posed, rank_c)
 
-        # Focal scan on the widened geometry: per candidate, rescale the
-        # translations (depth scale ~ f), retriangulate, staged fixed-f BA.
+        # Focal scan on the widened geometry: every candidate focal starts from
+        # the attempt's poses at the probe focal, and core's adjustment step at
+        # several focals rescales the translations (depth scale ~ f),
+        # retriangulates and runs the staged fixed-f BA (`adjust_at_focals`).
         # Two phases: a capped-iteration pass ranks all candidates cheaply, and
-        # heavier refits decide between the top two (neighbouring candidates
-        # can rank within a point of each other — DinoLedge flips at 52 vs 54 —
-        # and the light pass is not reliable at that margin).
-        def scan_candidate(f_try, nfev):
-            scale = f_try / f_probe
-            rv_t, tv_t = rvec.copy(), tvec * scale
-            p_t = triangulate(obs_c, obs_i, u, rv_t, tv_t, posed, n_cl_w, f_try)
-            out = adjust_point_subset(
-                make_cam(f_try),
-                obs_c,
-                obs_i,
-                u,
-                rv_t,
-                tv_t,
-                p_t,
-                rows,
-                opt_f=False,
-                max_nfev=nfev,
+        # heavier refits decide among the rungs of the refit band (neighbouring
+        # candidates can rank within a point of each other — DinoLedge flips at
+        # 52 vs 54 — and the light pass is not reliable at that margin).
+        def scan_candidates(focals, nfev):
+            return adjust_at_focals(
+                focals, f_probe, obs_c, obs_i, u, rvec, tvec, n_cl_w, rows, nfev
             )
-            return float(out["inlier_fraction"]), f_try, *out["state"]
 
         # The coarse pass over the scan window (the lattice rungs nearest the
-        # structure-free focal), in increasing focal.
-        grid = []
-        for f_try in f_grid:
-            grid.append(scan_candidate(f_try, 25))
-            print(
-                f"f={grid[-1][1]:6.1f}: inlier<2px "
-                f"{100 * grid[-1][0]:5.1f}% [{elapsed():.1f}s]"
-            )
+        # structure-free focal), in increasing focal, as (inlier fraction,
+        # focal) per rung.
+        grid = [c[:2] for c in scan_candidates(f_grid, 25)]
+        for c in grid:
+            print(f"f={c[1]:6.1f}: inlier<2px {100 * c[0]:5.1f}% [{elapsed():.1f}s]")
         # A peak at an end of the window says the window is in the wrong
         # place, not that the structure has no optimum: extend it along the
         # lattice past that end, one rung at a time, until the peak is
@@ -6862,14 +6893,14 @@ def run_pipeline(
                 if f_next > hi_band:
                     break
                 n_ext["hi"] += 1
-                grid.append(scan_candidate(f_next, 25))
+                grid.append(scan_candidates([f_next], 25)[0][:2])
                 c = grid[-1]
             elif at == 0 and n_ext["lo"] < SCAN_EXTEND_MAX:
                 f_next = lattice_focal(lattice_index(grid[0][1]) - 1)
                 if f_next < lo_band:
                     break
                 n_ext["lo"] += 1
-                grid.insert(0, scan_candidate(f_next, 25))
+                grid.insert(0, scan_candidates([f_next], 25)[0][:2])
                 c = grid[0]
             else:
                 break
@@ -6895,7 +6926,7 @@ def run_pipeline(
             for i, c in enumerate(grid)
             if abs(i - top) <= SCAN_BAND_RUNGS and c[0] >= grid[top][0] - SCAN_TIE
         ]
-        finals = [scan_candidate(c[1], 60) for c in band]
+        finals = scan_candidates([c[1] for c in band], 60)
         for c in finals:
             print(
                 f"f={c[1]:6.1f} (refit): inlier<2px {100 * c[0]:5.1f}% [{elapsed():.1f}s]"

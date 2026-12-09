@@ -254,6 +254,17 @@ seed's selection is at most 3000 clusters (`SFMTOOL_MAX_CL`) and 250
 observations per image (`SFMTOOL_OBS_PER_IMG`), in admission-rank order. The posed set does not change during a scan or a
 release, so every focal is scored over the same denominator.
 
+Each fixed-focal reading of a scan is one result of the adjustment step at
+several focals
+([reconstruction-growth.md](reconstruction-growth.md#the-adjustment-step-at-several-focals)).
+Every focal starts from the attempt's poses, which were solved at the probe
+focal: the translations are multiplied by the focal over the probe focal,
+every cluster is triangulated again from its observations in the posed
+images, and the adjustment runs with the camera held. The focals that share
+a budget (the window, the refit band) are evaluated in one call, in
+parallel, and a focal's reading is the same whichever focals are evaluated
+with it.
+
 **Lattice.** The scan's focals are rungs of one lattice per capture,
 `max(w, h) * 1.15^k` px for integer `k`, kept inside the scan band (the
 field-of-view band of [focal-vote.md](focal-vote.md) under an equidistant
