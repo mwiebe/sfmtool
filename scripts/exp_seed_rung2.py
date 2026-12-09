@@ -2966,9 +2966,9 @@ def match_graph(names, obs_c, obs_i, obs_f, obs_uv, rank):
     member-count rank (member count descending, the cluster id to break a tie),
     which is the quality ordering `exp_fast_seed`'s loader states and the
     order a scaffold is admitted in.  The member count is the cluster's span,
-    since a selection holds one member per image in a cluster.  Everything
-    stays in the file's own index frame, so one table serves every member of
-    the capture.
+    since a selection holds at most one member per image in a cluster.
+    Everything stays in the file's own index frame, so one table serves every
+    member of the capture.
     """
     obs_c = np.asarray(obs_c, dtype=np.int64)
     obs_i = np.asarray(obs_i, dtype=np.int64)

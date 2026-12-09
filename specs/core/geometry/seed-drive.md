@@ -145,8 +145,9 @@ gates in its own right.
    two core frames and that target all observe which the member holds no
    point for, offered in the order of the selection's
    [member-count rank](../features/cluster-selection.md#member-count-rank),
-   which the seed uses as its admission rank, each triangulated at the core's stored poses and kept only where it comes
-   back a finite point in front of the cameras that see it. Admission
+   which the seed uses as its admission rank, each triangulated at the
+   core's stored poses and kept only where it comes back a finite point
+   in front of the cameras that see it. Admission
    stops the moment every under-bar target either reaches the bar or has
    nothing left to offer it, so what is added is the smallest prefix of
    that order which answers the question. The bar governs the EFFORT and
