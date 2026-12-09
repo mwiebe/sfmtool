@@ -1058,7 +1058,6 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
         "rvec": out["rvec"],
         "tvec": np.asarray(out["translations"]),
         "pts": np.asarray(out["points"]),
-        "res": res_out,
         # Inliers under 2 px over the posed set's inlier denominator.
         "inl": float(out["inlier_fraction"]),
     }
