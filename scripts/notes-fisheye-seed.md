@@ -235,7 +235,7 @@ certificate non-vacuous. Rust tests in `relative_pose/tests.rs`, Python in
    weak-perspective validity band, a property of an estimator this branch
    does not run).
 4. *Widen ladder / probe flow audit.* `widen`, `core_parallax`,
-   `ba_selection`, `_grow_one`, `localize_anchors` and the
+   `_grow_one`, `localize_anchors` and the
    `attempt` flow reach their camera only through `make_cam` and are
    context-clean as they stand — no inline pinhole math survives on the
    fisheye path. The Phase-1 inventory's remaining rows are answered:
@@ -661,7 +661,12 @@ free-focal BA is not the thing that overshoots — it walks steadily DOWNWARD,
 159.06 → 150.66 → 146.97 → 139.43 across its three rounds, i.e. the robust
 cost's own optimum sits near the verdict. What holds the reported focal at
 159.06 is the release loop's keep-best rule, whose metric is inlier-under-2px
-over the fixed budget denominator, and that metric prefers the larger focal
+over the fixed budget denominator (the `inlier_fraction` of core's adjustment
+step, `bundle_adjust_point_subset`, which the script calls through
+`adjust_point_subset` for every bundle adjustment: the step chooses the rows
+under the row budget, adjusts, and counts the inliers over the rows the same
+budget keeps of every observation in the posed images), and that metric
+prefers the larger focal
 (62.7% at 159.1 against 54.1% at 138.3). The scan and the release are
 optimizing different functionals and disagree on this capture; the vote
 tiebreak already pulled the scan winner down from 182.9 to 159.1, and the
