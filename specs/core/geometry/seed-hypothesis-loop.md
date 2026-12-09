@@ -34,13 +34,16 @@ admission on which basin structure is legible.
 
 ## Member order
 
-The loader fixes the order of every cluster's members by content before
-any stage reads them: the cluster's stored reference member first, then
-the others by image index, then by keypoint position. Every selection the
-loop solves on (the coarse cut, a coverage complement, a group-local
-re-admission) is repackaged in that order, and the referee's observation
-arrays carry it too. The order a file lists members in is therefore never
-read by a solver:
+The loader reads every cluster's members in the selection's
+[canonical member order](../features/cluster-selection.md#orders), which
+depends only on the members' content: the cluster's stored reference
+member first, then the others by image index, then by keypoint position.
+The selection computes the order (`MatchesFile.canonical_member_order()`),
+and the loader indexes every member column with it before any stage reads
+one. Every selection the loop solves on (the coarse cut, a coverage
+complement, a group-local re-admission) is repackaged in that order, and
+the referee's observation arrays carry it too. The order a file lists
+members in is therefore never read by a solver:
 
 - a stage that takes one observation per cluster as its reference ray
   (the rotation-only layers, the ladder's far-field reading, and
