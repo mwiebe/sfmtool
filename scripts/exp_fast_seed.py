@@ -1033,7 +1033,8 @@ def copy_probe(cand):
     med_inl)``.
 
     The stages downstream of a probe MUTATE its arrays in place -- the widen
-    ladder refills `pts` and the photometric verify un-poses frames -- so a
+    ladder poses its first rung's image in `rvec`, `tvec` and `posed`, and the
+    photometric verify un-poses frames -- so a
     memoized probe is stored and returned as copies.  Handing out the stored
     arrays would let the first use rewrite what the second one reads."""
     inl, par, rvec, tvec, pts, posed, med_inl = cand
