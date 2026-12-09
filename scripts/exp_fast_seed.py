@@ -146,31 +146,6 @@ N_ANCHORS = int(os.environ.get("SFMTOOL_ANCHORS", "400"))
 # 1.15 deg seed beside it grew the one they called bad).
 NEAR_STATIC_DEG = 1.0
 
-# ROTATION-DISAGREEMENT INDICTMENT.  An attempt's poses are checked against the
-# INDEPENDENT rotation-only fit of the same frames (the far-field layer's own
-# skeleton, fit from pair evidence alone).  A solve whose camera motion is
-# wrong disagrees with that fit; a solve whose motion is right agrees with it
-# whatever its parallax was.  The human review that produced these bounds read
-# a good attempt at 0.03 deg and a bad one at 1.36 deg against the canonical
-# solve -- a 45x separation spanning more than a degree -- so an indictment
-# needs BOTH an absolute floor and a wide margin over the competitor, set far
-# inside that separation so only outliers are cut.
-ROT_DISAGREE_ABS_DEG = 0.5
-ROT_DISAGREE_RATIO = 3.0
-
-# ABSORPTION INDICTMENT (secondary, indictment-only).  A finite solve that
-# swallows the far field into a fictitious depth shell leaves its own far layer
-# with little to say that the solve does not already claim, so a LOW
-# `obs_beyond` beside a competitor's high one is evidence of absorption.  Two
-# confirmed kills sat at 492-vs-2780 and 1087-vs-2029; one miss sat at
-# 1768-vs-3201 on a parallax-poverty 0.96 capture.  The middle two are 1.87x
-# and 1.81x, which no ratio can separate, so the ratio bound is set ABOVE both
-# and the conjunct fires only on the extreme end -- when in doubt, no
-# indictment.  A far-field-dominated capture is excluded outright: there the
-# far layer is most of the scene and a large `obs_beyond` says nothing about
-# absorption.
-ABSORPTION_RATIO = 3.0
-FAR_DOMINANT_POVERTY = 0.85
 # Probe measurability gate.  A probe reports the inlier fraction of its own
 # adjustment (`adjust_point_subset`); a window that measures at or near zero
 # consensus is UNMEASURED, not good, and must not commit on parallax alone (an
