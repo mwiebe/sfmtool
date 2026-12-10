@@ -62,7 +62,7 @@ The resection and its refinement are one script function,
 `resect_verified`, which calls core's
 `resect_pose`. The other steps of the growth loops (`_grow_one`, `widen`,
 `_ray_grow_local` and the rotation core's locked growth) are core's growth
-steps (`specs/core/geometry/reconstruction-growth.md` § "Steps"):
+steps (`specs/core/geometry/growth-steps.md`):
 `count_observations_of_finite_points` chooses the image to resect,
 `gather_image_correspondences` gives its 2D-3D rows,
 `pose_inlier_fraction` scores a pose at 3 px, and
@@ -666,7 +666,7 @@ step, `bundle_adjust_point_subset`, which the script calls through
 `adjust_point_subset`, and for the fixed-focal evaluations of a focal scan
 through `adjust_at_focals`, which calls core's adjustment step at several
 focals, `bundle_adjust_point_subset_at_focals`
-(`specs/core/geometry/reconstruction-growth.md` § "The adjustment step at
+(`specs/core/geometry/point-subset-adjustment.md` § "The adjustment step at
 several focals"): the step chooses the rows
 under the row budget, adjusts, and counts the inliers over the rows the same
 budget keeps of every observation in the posed images), and that metric

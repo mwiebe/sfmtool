@@ -633,7 +633,7 @@ def triangulate(obs_c, obs_i, u, rot, tvec, posed, n_cl, f, cam=None, fill=None)
     ``fill`` is an existing ``(n_cl, 3)`` point array.  When given, only the
     clusters whose row is unplaced are solved, by core's
     ``sfmtool.geometry.triangulate_unplaced_points``
-    (specs/core/geometry/reconstruction-growth.md, "Steps"), and the step's
+    (specs/core/geometry/growth-steps.md), and the step's
     array is returned: the existing points with the solved rows filled in.
     ``fill`` itself is not written.  That step reads a row as unplaced when its
     first coordinate is not finite, and requires ``obs_c`` to be nondecreasing,
