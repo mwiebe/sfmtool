@@ -1923,20 +1923,18 @@ def _ray_grow_local(lc, li, lu, rvec, tvec, used, ncl, f, gate=0.25):
     cam = make_cam(f)
     lc32, li32 = _step_indexes(lc, li)
     pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
-    blocked = set()
+    blocked = np.zeros(len(used), bool)
     while True:
         cnt = count_observations_of_finite_points(
-            lc32, li32, pts, len(used), images=~used
+            lc32, li32, pts, len(used), images=~used & ~blocked
         )
-        for k in blocked:
-            cnt[k] = 0
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
         g = gather_image_correspondences(j, lc32, li32, lu, pts)
         found = resect_verified(cam, g["uv"], g["points"])
         if found is None or found[2] < gate:
-            blocked.add(j)
+            blocked[j] = True
             continue
         rvec[j], tvec[j], used[j] = found[0], found[1], True
         pts = triangulate(lc, li, lu, rvec, tvec, used, ncl, f)
@@ -2253,13 +2251,11 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     # the caller's P3P growth may still reach it.
     accepted = []
     for _round in range(len(abs_rot)):
-        skeleton = np.ones(n_img, bool)
-        for i in abs_rot:
-            skeleton[i] = False
+        in_skeleton = np.zeros(n_img, bool)
+        in_skeleton[list(abs_rot)] = True
         cnt = count_observations_of_finite_points(
-            obs_c32, obs_i32, pts, n_img, images=~posed
+            obs_c32, obs_i32, pts, n_img, images=~posed & in_skeleton
         )
-        cnt[skeleton] = 0
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
@@ -3084,20 +3080,18 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
     obs_c32, obs_i32 = _step_indexes(obs_c, obs_i)
     rank_c = cluster_rank(obs_c, rank, n_cl)
 
-    accepted, blocked, since_ba = [], set(), 0
+    accepted, blocked, since_ba = [], np.zeros(n_img, bool), 0
     while posed.sum() < cap:
         cnt = count_observations_of_finite_points(
-            obs_c32, obs_i32, pts, n_img, images=~posed
+            obs_c32, obs_i32, pts, n_img, images=~posed & ~blocked
         )
-        for j in blocked:
-            cnt[j] = 0
         i = int(np.argmax(cnt))
         if cnt[i] < 6:
             break
         g = gather_image_correspondences(i, obs_c32, obs_i32, u, pts)
         found = resect_verified(cam0, g["uv"], g["points"])
         if found is None or (accepted and found[2] < 0.35 * float(np.median(accepted))):
-            blocked.add(i)
+            blocked[i] = True
             continue
         accepted.append(found[2])
         rvec[i], tvec[i], posed[i] = found[0], found[1], True
@@ -3172,14 +3166,12 @@ def widen(
     obs_c32, obs_i32 = _step_indexes(obs_c, obs_i)
     rank_c = cluster_rank(obs_c, rank, n_cl)
 
-    rejected = set()
+    rejected = np.zeros(n_img, bool)
     accepted = []
     for _rung in range(rungs):
         cnt = count_observations_of_finite_points(
-            obs_c32, obs_i32, pts, n_img, images=~posed
+            obs_c32, obs_i32, pts, n_img, images=~posed & ~rejected
         )
-        for j in rejected:
-            cnt[j] = 0
         pool = np.nonzero((cnt >= POOL_FLOOR) & ~posed)[0]
         if allow is not None:
             pool = pool[allow[pool]]
@@ -3237,7 +3229,7 @@ def widen(
         )
         if fraction < gate:
             rvec, tvec, pts, posed = saved
-            rejected.add(int(j))
+            rejected[j] = True
         else:
             accepted.append(int(j))
     return rvec, tvec, pts, posed, accepted
