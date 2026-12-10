@@ -246,7 +246,7 @@ fixed focals, and its results set the commit bar's scan spread, the focal
 the release starts from, and the `flat_scan` and `edge_scan` flags. An
 inlier fraction here, as for a probe and a release round, is the one the
 adjustment step returns
-([reconstruction-growth.md](reconstruction-growth.md#the-adjustment-step)):
+([point-subset-adjustment.md](point-subset-adjustment.md#the-adjustment-step)):
 the adjusted observations with a residual under 2 px, over the observations
 of the posed images that the adjustment's selection keeps when every cluster
 counts as triangulated and a cluster seen in one posed image is kept too. The
@@ -256,7 +256,7 @@ release, so every focal is scored over the same denominator.
 
 Each fixed-focal reading of a scan is one result of the adjustment step at
 several focals
-([reconstruction-growth.md](reconstruction-growth.md#the-adjustment-step-at-several-focals)).
+([point-subset-adjustment.md](point-subset-adjustment.md#the-adjustment-step-at-several-focals)).
 Every focal starts from the attempt's poses, which were solved at the probe
 focal: the translations are multiplied by the focal over the probe focal,
 every cluster is triangulated again from its observations in the posed
