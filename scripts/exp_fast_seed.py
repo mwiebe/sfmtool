@@ -345,7 +345,7 @@ fisheye_stage1 = seed_camera.fisheye_stage1
 # (``fill=``, core's ``triangulate_unplaced_points``).
 triangulate = seed_camera.triangulate
 # The growth loops below hold a pose as a rotation vector and core's growth
-# steps (specs/core/geometry/reconstruction-growth.md, "Steps") take a WXYZ
+# steps (specs/core/geometry/growth-steps.md) take a WXYZ
 # quaternion; this is the one conversion.
 quaternions_wxyz = seed_camera.quaternions_wxyz
 
@@ -2809,7 +2809,7 @@ def resect_verified(cam, uv, x_pts):
 def _step_indexes(obs_c, obs_i):
     """The cluster and image indexes of an observation set as the contiguous
     ``uint32`` arrays core's growth steps take
-    (specs/core/geometry/reconstruction-growth.md, "Steps").  The script holds
+    (specs/core/geometry/growth-steps.md).  The script holds
     them as ``int64``, so a loop converts them once, before its first step."""
     return (
         np.ascontiguousarray(obs_c, dtype=np.uint32),
@@ -2930,7 +2930,7 @@ def adjust_point_subset(
 def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max_nfev):
     """The fixed-focal evaluations of a focal scan: core's adjustment step at
     several focals (``sfmtool.geometry.bundle_adjust_point_subset_at_focals``;
-    specs/core/geometry/reconstruction-growth.md, "The adjustment step at
+    specs/core/geometry/point-subset-adjustment.md, "The adjustment step at
     several focals") on the script's rotation-vector poses.
 
     ``rvec`` and ``tvec`` are poses solved at the focal ``f_ref``.  For each
