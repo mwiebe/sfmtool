@@ -54,7 +54,10 @@ adding a second way to do the same thing:
   and `bundle_adjust_point_subset_at_focals`, and for a start from two images
   `estimate_essential_rays`, `decompose_essential_rays` and
   `factorize_affine`, with `triangulate_points_from_observations` to place
-  points.
+  points. For a capture with little parallax there is `rotation_init`
+  ([../core/geometry/rotation-init.md](../core/geometry/rotation-init.md)),
+  which poses the rotations from far-field homographies and the translations
+  from the near field, and `average_translations`.
 
 ## Rules every step follows
 
@@ -315,6 +318,7 @@ MCP tool.
 | *Set Camera* | a selection of images | none | Assigns a camera the person enters (model, focal length, principal point), or one of the reconstruction's cameras, to the selected images. For images with no camera, or to try a value by hand. |
 | *Start from Two Images* | two unposed images | `estimate_essential_rays`, `decompose_essential_rays`, then `triangulate_points_from_observations` | Estimates the relative pose from the clusters the two images share, gives the first image the identity pose and the second the decomposed pose with a unit baseline, and triangulates the shared clusters. Shows the essential-matrix inlier count and the four decompositions' scores. |
 | *Start from Images (Affine)* | three or more unposed images | `factorize_affine`, then `triangulate_points_from_observations` | Poses the images from an affine factorization of the clusters they share. |
+| *Start from Images (Far Field)* | a selection of unposed images, or all of them | `rotation_init` | For captures with too little parallax to start from two images. Validates image pairs whose shared clusters fit a homography of the form `K R K⁻¹` (a rotation, which only points at infinity or a camera that does not move can give), averages those pairwise rotations into one rotation per image, takes a baseline from the near-field clusters of the pair with the most of them, grows translations by rotation-locked resection, and finishes with one adjustment that starts the far-field clusters as points at infinity. Shows the validated pairs, the far and near counts, and the images it posed. Its options are `min_images`, `max_images` and the seed, and the focal it assumes is the reconstruction's camera's, so *Estimate Intrinsics* comes first. |
 | *Resect Image* | one image, posed or not, or a selection of images | `resect_images` | The existing edit, extended to unposed images (§ "Resect Image on an unposed image"). |
 | *Resect Next Images* | a reconstruction | `resect_images_most_correspondences_first` | Poses up to a chosen number of unposed images, most correspondences first, and reports each image's outcome. |
 | *Triangulate Clusters* | a reconstruction's clusters file, or a cluster table selection | `triangulate_unplaced_points` | Adds a point for each chosen cluster with at least two posed members whose triangulation passes the function's gates. Reports how many were placed and why the rest were not. |
@@ -362,6 +366,32 @@ operation: it chooses which images to resect, in an order, resects them one
 after another with the points each one places available to the next, and holds
 nothing out.
 
+### Relaxation from a rotation-only start
+
+The seed pipeline has a second start for captures with little parallax: a
+**rotation-only** member, every camera at one centre and every point a
+direction, followed by the **relaxation**, which turns the observations the
+rotation-only model refuses (the near points) into camera baselines and
+finite depths (`specs/core/geometry/seed-relaxation.md` on the
+`bootstrap-core-migration` branch, not yet on `main`). The relaxation is Python in
+`scripts/seed_relax/`, about 4,700 lines, and not in core, so it is not a
+viewer step yet. Some of its stages are already core calls a person can make:
+
+- *Release the lens on the bearings* is *Bundle Adjust* with every point at
+  infinity, which freezes the translations and solves the rotations, the focal
+  and a radial spline.
+- *Average the translations* is core's `average_translations`.
+- Reading the rotation-only member itself is the first half of `rotation_init`
+  (its validated pairs and averaged rotations), which is not public on its own.
+
+The rest (baselines from the refused rows, relative scale from depths, the
+orientation fix, the fill, the reconciliation and the depth statement) is
+policy that moves into core as the migration of the seed scripts reaches it.
+When it does, two steps join the table: *Start Rotation Only*, which poses the
+selected images with the averaged rotations at one centre and every cluster
+as a direction, and *Relax*, the relaxation over such a reconstruction, with
+its stages as separate steps where they stand alone.
+
 Composites, such as growing until no image registers, come later. Each will be
 a core composite built from these steps, offered beside them, once the seed
 pipeline's rules settle.
@@ -384,7 +414,8 @@ Each item is one or more pull requests, and each leaves the viewer usable.
 5. *Resect Image* on unposed images, *Resect Next Images*, *Triangulate
    Clusters*, and the next-best-view count. With these and *Bundle Adjust*, a
    person can grow a reconstruction that has a start.
-6. *Start from Two Images* and *Start from Images (Affine)*.
+6. *Start from Two Images*, *Start from Images (Affine)* and *Start from
+   Images (Far Field)*.
 7. The cluster table, with *Put on Bench* and *Add to Reconstruction*.
 8. *Commit to Clusters*, with the clusters file in the node's version.
 9. Workspaces in the scene graph, *Open Workspace* and *New Workspace*.
