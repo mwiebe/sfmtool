@@ -1758,19 +1758,6 @@ def ray_pair_pose(x1, x2, f, seed=0, min_inliers=FISHEYE_PAIR_MIN_INL):
     }
 
 
-def ray_pair_parallax(x1, x2, f, seed=0):
-    """Median translation-parallax angle (deg) of a pair, ray-native.
-
-    Rotation is removed by an essential decomposition, so a pure-rotation pair
-    scores ~0 however large its raw displacement; the measurement runs through
-    the ray map rather than through `K`, `E = K^T F K` and a `z = 1`
-    normalization, neither of which means anything past the hemisphere."""
-    pose = ray_pair_pose(x1, x2, f, seed=seed)
-    if pose is None:
-        return np.nan, 0
-    return pose["parallax_deg"], int(np.asarray(pose["inliers"]).sum())
-
-
 def ray_pair_pose_draws(x1, x2, f, draws=None):
     """``ray_pair_pose`` read over ``draws`` RANSAC seeds (``VOTE_DRAWS`` by
     default), or None.
