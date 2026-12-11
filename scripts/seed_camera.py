@@ -168,10 +168,10 @@ def _theta_of_d(d, fisheye_chart=None):
 
 def fisheye_stage1():
     """Whether a FISHEYE-CHART camera context is installed — the single test
-    ``exp_fast_seed`` gates its own fisheye-native path on.  The fisheye chart only ever arrives through
-    ``set_camera_context``, which stage 1 calls on a CONFIRMED both-cells
-    verdict, so no capture the arbitration did not confirm as fisheye can reach
-    any fisheye branch.
+    ``exp_fast_seed`` gates its own fisheye-native path on.  The fisheye chart
+    only ever arrives through ``set_camera_context``, which stage 1 calls on a
+    CONFIRMED both-cells verdict, so no capture the arbitration did not confirm
+    as fisheye can reach any fisheye branch.
 
     A question about the CHART, not about the lens: what the branches gated here
     ask is whether the map images past 90 degrees, which is settled by the

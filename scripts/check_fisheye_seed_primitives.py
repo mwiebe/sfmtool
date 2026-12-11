@@ -27,8 +27,9 @@ behind the fisheye one.
 Phase 2 adds a second suite over the same planted scene: the ray-space seed
 path end to end — epipolar estimation on unit rays, four-way decomposition
 with RAY-NATIVE chirality, ray-midpoint triangulation, growth by ray-P3P
-(``fisheye_window_seed``) — plus the ray-rotation far-field core.  Those checks run under the fisheye context only; the pinhole
-path never reaches the code they cover.
+(``fisheye_window_seed``) — plus the ray-rotation far-field core.  Those
+checks run under the fisheye context only; the pinhole path never reaches the
+code they cover.
 
 A final suite covers rung 2's SALVAGE frame trim
 (``specs/core/geometry/seed-drive.md``) on synthetic members rather than a
