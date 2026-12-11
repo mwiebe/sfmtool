@@ -2022,38 +2022,85 @@ def _pair_counts(obs_c, obs_i, n_img, n_cl):
     return np.triu(counts)
 
 
-def ray_rotation_floors(obs_c, obs_i, n_img, n_cl, max_pairs=120):
-    """The pair-support floors ``(min shared clusters, min rotation inliers)``
-    this ADMISSION can actually meet, never above the full-admission bars.
+def far_field_fit(obs_c, obs_i, u, n_img, n_cl, f, image_count, images=None):
+    """The FAR-FIELD READING of a set of frames: one rotation per frame at one
+    shared centre and one direction per cluster, by core's rotation-only start
+    (specs/core/geometry/rotation-only-start.md § "The seed prototype's
+    rotation-only member"): the pair table, the shared-cluster rule, ray
+    rotation edges at the camera ``f``, the averaging weighted by inlier
+    counts, and the fit at the 2 px bar every hypothesis is scored on.
 
-    `FISHEYE_PAIR_MIN_CORR` and `FISHEYE_ROT_MIN_INL` are stated for a capture's
-    whole cluster population.  A coarse admission is a different population: the
-    rung's few thousand widest clusters spread over hundreds of frames leave
-    single-digit overlap on almost every pair (BadlandPanorama at rung 3000:
-    p95 = 10 shared clusters, three pairs of 8638 reach 30), so the fixed bars
-    do not thin the pair graph, they empty it.  So the bar is read off the
-    admission -- the support the best `max_pairs` pairs actually carry -- and
-    floored at four times the two-ray rotation sample, which is the point below
-    which a fit stops being a measurement whatever the population."""
-    counts = _pair_counts(obs_c, obs_i, n_img, n_cl).ravel()
-    k = min(max_pairs, len(counts))
-    have = int(np.partition(counts, -k)[-k]) if k else 0
-    min_corr = max(8, min(FISHEYE_PAIR_MIN_CORR, have))
-    return min_corr, max(6, min(FISHEYE_ROT_MIN_INL, min_corr // 2))
+    The pairs come from the observations of ``images`` (all when None), and the
+    rule's budget is stated against ``image_count`` frames.  The fit reads every
+    observation; one in a frame the averaging did not pose has an infinite
+    residual.  Returns ``rvec`` (n_img, 3) (zero where unposed), ``posed``,
+    ``dirs`` (n_cl, 3) (NaN where no posed frame sees the cluster) and ``res``
+    (per observation, px), with the rule's ``budget`` and ``floor`` and the
+    edge count, or None when fewer than three frames are posed."""
+    from sfmtool.geometry import (
+        average_rotations,
+        covisible_image_pairs,
+        fit_rotation_only,
+        ray_rotation_edges,
+        rotation_edge_candidates_by_shared_clusters,
+    )
+
+    c32, i32 = _step_indexes(obs_c, obs_i)
+    uv = np.ascontiguousarray(u, dtype=np.float64)
+    m = slice(None) if images is None else np.isin(i32, images)
+    cams = [make_cam(f)]
+    cam_idx = np.zeros(n_img, np.uint32)
+    cand = rotation_edge_candidates_by_shared_clusters(
+        **covisible_image_pairs(c32[m], i32[m], uv[m]), image_count=image_count
+    )
+    floor = int(cand["min_shared_clusters"])
+    found = ray_rotation_edges(
+        cams,
+        cam_idx,
+        c32[m],
+        i32[m],
+        uv[m],
+        cand["image_pairs"],
+        max_error_px=FISHEYE_TOL_PX,
+        max_correspondences=FISHEYE_PAIR_CORR,
+        min_inliers=max(6, min(FISHEYE_ROT_MIN_INL, floor // 2)),
+        samples=FISHEYE_PAIR_SAMPLES,
+    )
+    out = {
+        "budget": max(120, 4 * image_count),
+        "floor": floor,
+        "n_edges": len(found["image_pairs"]),
+    }
+    avg = average_rotations(
+        found["image_pairs"],
+        found["rotations"],
+        weights=found["inlier_counts"].astype(np.float64),
+    )
+    posed_idx = np.asarray(avg["image_indexes"], dtype=np.int64)
+    if len(posed_idx) < 3:
+        return dict(out, n_posed=len(posed_idx), posed=None)
+    fit = fit_rotation_only(
+        cams, cam_idx, avg["image_indexes"], avg["rotations"], c32, i32, uv, 2.0
+    )
+    rvec = np.zeros((n_img, 3))
+    rvec[posed_idx] = Rotation.from_matrix(avg["rotations"]).as_rotvec()
+    posed = np.zeros(n_img, bool)
+    posed[posed_idx] = True
+    dirs = np.full((n_cl, 3), np.nan)
+    dirs[: len(fit["bearings"])] = fit["bearings"]
+    res = np.asarray(fit["residuals_px"], dtype=np.float64)
+    return dict(
+        out,
+        n_posed=len(posed_idx),
+        rvec=rvec,
+        posed=posed,
+        dirs=dirs,
+        res=np.where(np.isnan(res), np.inf, res),
+    )
 
 
-def ray_rotation_edges(
-    obs_c,
-    obs_i,
-    u,
-    n_img,
-    n_cl,
-    f,
-    max_pairs=120,
-    min_corr=FISHEYE_PAIR_MIN_CORR,
-    min_inliers=FISHEYE_ROT_MIN_INL,
-):
-    """The capture's FAR-FIELD ROTATION EDGES: for each of the best-covisible
+def ray_rotation_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
+    """The rotation core's FAR-FIELD ROTATION EDGES: for each of the best-covisible
     image pairs, the rotation that explains its correspondences as a pure
     turn of unit rays, with the count that supports it.
 
@@ -2072,7 +2119,7 @@ def ray_rotation_edges(
     from sfmtool.geometry import fit_ray_rotation
 
     counts = _pair_counts(obs_c, obs_i, n_img, n_cl)
-    ia, ib = np.nonzero(counts >= min_corr)
+    ia, ib = np.nonzero(counts >= FISHEYE_PAIR_MIN_CORR)
     if len(ia) < 2:
         return None
     order = np.argsort(-counts[ia, ib], kind="stable")[:max_pairs]
@@ -2091,7 +2138,7 @@ def ray_rotation_edges(
             r1,
             r2,
             max_angle_rad=tol,
-            min_inliers=min_inliers,
+            min_inliers=FISHEYE_ROT_MIN_INL,
             samples=FISHEYE_PAIR_SAMPLES,
             seed=0,
         )
@@ -2104,16 +2151,13 @@ def ray_rotation_edges(
     return index, pairs, edges
 
 
-def rotation_spanning_tree(edges, n_img, gauge=None):
+def rotation_spanning_tree(edges, n_img, gauge):
     """Absolute rotations from rotation edges: a maximum-consensus spanning
     tree, chained breadth-first from its root.
 
     ``gauge`` is ``(a, b, R_ab)`` -- an edge forced into the tree before any
     other and used as the root, so a caller that fixes its metric gauge on a
     particular pair gets a skeleton that agrees with it by construction.
-    Without one no pair is privileged, because none carries a baseline: the
-    forest is then rooted in its LARGEST component, which is the most of the
-    capture one common rotation frame can reach.
 
     Returns ``(rvec (n_img, 3), {image: R})`` over the chained component, or
     None when fewer than three images chain."""
@@ -2135,19 +2179,11 @@ def rotation_spanning_tree(edges, n_img, gauge=None):
         tree.setdefault(a, []).append((b, rot_ab))
         tree.setdefault(b, []).append((a, rot_ab.T))
 
-    ranked = sorted(edges, key=lambda e: -e[0])
-    if gauge is not None:
-        add_edge(gauge[0], gauge[1], gauge[2])
-    for _n, a, b, rot_ab in ranked:
+    add_edge(gauge[0], gauge[1], gauge[2])
+    for _n, a, b, rot_ab in sorted(edges, key=lambda e: -e[0]):
         add_edge(a, b, rot_ab)
 
-    if gauge is not None:
-        root = gauge[0]
-    else:
-        members = {}
-        for i in sorted(tree):
-            members.setdefault(find(i), []).append(i)
-        root = max(members.values(), key=lambda ms: (len(ms), -ms[0]))[0]
+    root = gauge[0]
 
     rvec = np.zeros((n_img, 3))
     abs_rot = {root: np.eye(3)}
@@ -4687,8 +4723,9 @@ def rotation_only_hypothesis(
 
     The model is that the camera turned and did not travel: one rotation per
     frame, every camera center at the same point, and one point per admitted
-    cluster the model EXPLAINS, stored at INFINITY as the world-frame direction
-    of its reference ray.  No baseline is fabricated and no depth is claimed.
+    cluster the model EXPLAINS, stored at INFINITY as the mean world-frame
+    direction of its posed rays.  No baseline is fabricated and no depth is
+    claimed.
 
     This is not a rival reading of the whole capture so much as a reading of the
     part of it the finite hypotheses cannot price.  Anything far enough away has
@@ -4704,15 +4741,13 @@ def rotation_only_hypothesis(
     rotation frame and the release's own track identity, so a later rung can
     correlate them rather than choose between them.
 
-    The rotation skeleton is the one the rotation core already builds -- the
-    same far-field ray-rotation edges and the same maximum-consensus spanning
-    tree (`ray_rotation_edges`, `rotation_spanning_tree`) -- taken WITHOUT the
-    metric half.  That half is why neither `rotation_core` nor its ray twin can
-    serve here: both fix a gauge on an epipolar pair, triangulate, and grow
-    translations, and where the near field is thin or absent they return None
-    rather than the skeleton they already hold.  The skeleton needs no gauge
-    pair, because a model with no baseline has no scale to fix, and it is rooted
-    in its largest component rather than at a chosen frame.
+    The reading is core's rotation-only start (`far_field_fit`): far-field
+    ray-rotation edges averaged into one rotation per frame over the largest
+    component, with no metric half.  That half is why neither `rotation_core`
+    nor its ray twin can serve here: both fix a gauge on an epipolar pair,
+    triangulate, and grow translations, and where the near field is thin or
+    absent they return None rather than the rotations they already hold.  A
+    model with no baseline has no scale to fix, so it needs no gauge pair.
 
     The focal is the capture-level vote's, not a scan's: the rotation model
     carries no depth for a focal scan to trade against, so the referee's number
@@ -4723,109 +4758,36 @@ def rotation_only_hypothesis(
     model), the posed count, and coverage reach on the capture-level graph."""
     obs_c, obs_i, u = data["obs_c"], data["obs_i"], data["obs_uv"]
     n_img, n_cl = data["n_img"], data["n_cl"]
-    # The frames the fit may pose.  A group layer sees only its sibling
-    # attempt's frames; the capture layer sees the whole image table.
-    fit_c, fit_i, fit_u = obs_c, obs_i, u
-    if images is None:
-        # The far field is a CAPTURE-WIDE layer, so the pair budget is stated
-        # against the capture rather than at the rotation core's fixed 120: a
-        # skeleton spanning n frames needs n - 1 surviving edges, and a graph
-        # whose candidate pairs are concentrated in one neighbourhood chains one
-        # neighbourhood (BadlandPanorama's top 120 pairs reached 7 of 370).
-        max_pairs = max(120, 4 * n_img)
-    else:
-        allowed = np.zeros(n_img, bool)
-        allowed[np.asarray(images, dtype=np.int64)] = True
-        m = allowed[obs_i]
-        fit_c, fit_i, fit_u = obs_c[m], obs_i[m], u[m]
-        # Same rule, stated against the frames THIS fit may reach: the group's
-        # working set carries evidence on a neighbourhood, not on the capture.
-        max_pairs = max(120, 4 * int(len(np.unique(fit_i))))
-    min_corr, min_inl = ray_rotation_floors(fit_c, fit_i, n_img, n_cl, max_pairs)
-    found = ray_rotation_edges(
-        fit_c,
-        fit_i,
-        fit_u,
-        n_img,
-        n_cl,
-        f_rot,
-        max_pairs=max_pairs,
-        min_corr=min_corr,
-        min_inliers=min_inl,
-    )
-    chained = None if found is None else rotation_spanning_tree(found[2], n_img)
+    # The pair budget is stated against the frames the fit may reach: the whole
+    # image table for the capture layer, whose skeleton spanning n frames needs
+    # n - 1 surviving edges (BadlandPanorama's top 120 pairs reached 7 of 370),
+    # and the group's frames that carry evidence for a group layer.
+    frames = None if images is None else np.asarray(images, dtype=np.int64)
+    image_count = n_img if images is None else len(np.intersect1d(frames, obs_i))
+    far = far_field_fit(obs_c, obs_i, u, n_img, n_cl, f_rot, image_count, frames)
     print(
-        f"rotation-only skeleton ({scope}): {max_pairs} pair budget at floors "
-        f"{min_corr} shared clusters / {min_inl} rotation inliers, "
-        + ("no edges" if found is None else f"{len(found[2])} rotation edges")
-        + f" [{elapsed():.1f}s]"
+        f"rotation-only skeleton ({scope}): {far['budget']} pair budget at a "
+        f"floor of {far['floor']} shared clusters, {far['n_edges']} rotation "
+        f"edges, {far['n_posed']} frames posed [{elapsed():.1f}s]"
     )
-    if chained is None:
-        print(
-            f"hypothesis {idx} (rotation-only, {scope}): the rotation fit "
-            f"produced no skeleton; not committed [{elapsed():.1f}s]"
-        )
-        return None
-    rvec, abs_rot = chained
-    posed = np.zeros(n_img, bool)
-    posed[list(abs_rot)] = True
-    if int(posed.sum()) < 3:
+    if far["posed"] is None:
         print(
             f"hypothesis {idx} (rotation-only, {scope}): the rotation fit posed "
-            f"{int(posed.sum())} frames (< 3); not committed [{elapsed():.1f}s]"
+            f"{far['n_posed']} frames (< 3); not committed [{elapsed():.1f}s]"
         )
         return None
-    # Poses: the fit's rotations, every camera center at the common origin.  A
-    # rotation-only model has no baseline, so none is invented.
+    # Poses: the averaged rotations, every camera center at the common origin.
+    # A rotation-only model has no baseline, so none is invented.
+    rvec, posed, dirs, res_obs = far["rvec"], far["posed"], far["dirs"], far["res"]
     tvec = np.zeros((n_img, 3))
-    rot = Rotation.from_rotvec(rvec).as_matrix()
-    cam = make_cam(f_rot)
-
-    # One direction per cluster: the world-frame ray of its REFERENCE
-    # observation -- the cluster's stored reference member when its frame is
-    # posed, else the posed member of lowest image index.  The loader orders
-    # each cluster's members reference first, then by image index
-    # (`repackage_selection`), so the first posed row is exactly that.
-    live = posed[obs_i]
-    rows = np.nonzero(live)[0]
-    d_loc = cam.pixel_to_ray_batch(np.ascontiguousarray(u[rows]))
-    d_w = np.einsum("nji,nj->ni", rot[obs_i[rows]], d_loc)
-    d_w /= np.maximum(np.linalg.norm(d_w, axis=1, keepdims=True), 1e-12)
-    uniq, first = np.unique(obs_c[rows], return_index=True)
-    dirs = np.full((n_cl, 3), np.nan)
-    dirs[uniq] = d_w[first]
-
-    # Reprojection under the rotation-only model: a direction is transported by
-    # the rotation alone (translation cannot move a point at infinity).
-    x_cam = np.einsum("nij,nj->ni", rot[obs_i[rows]], dirs[obs_c[rows]])
-    proj = cam.ray_to_pixel_batch(np.ascontiguousarray(x_cam))
-    res_live = np.linalg.norm(proj - u[rows], axis=1)
-    ok = np.isfinite(res_live)
-    if not fisheye_stage1():
-        # A direction on the far side of a pinhole camera reprojects into the
-        # image as its own mirror image, at a residual that means nothing.  The
-        # optical axis is taken FROM THE MODEL (the principal point's own ray)
-        # rather than assumed to be a signed z, so this states cheirality in the
-        # camera frame the context actually installed.
-        axis = np.asarray(
-            cam.pixel_to_ray_batch(
-                np.ascontiguousarray(
-                    [[seed_camera._CAM_WH[0] / 2.0, seed_camera._CAM_WH[1] / 2.0]],
-                    np.float64,
-                )
-            )
-        )[0]
-        ok &= x_cam @ axis > 0
-    res_live = np.where(ok, res_live, np.inf)
-    res_obs = np.full(len(obs_c), np.inf)
-    res_obs[rows] = res_live
+    rows = np.nonzero(posed[obs_i])[0]
+    res_live = res_obs[rows]
     # MEMBERSHIP IS THE MODEL'S OWN INLIER SET, at the same 2 px bar every
     # hypothesis is scored on.  A finite pass trims at 4 px because it has just
     # optimized the structure it is trimming; nothing is optimized here, and a
     # looser bar would let near objects -- which are the finite hypotheses' to
     # hold, and which a rotation cannot place -- into the far-field layer.
-    keep = np.zeros(len(obs_c), bool)
-    keep[rows] = res_live < 2.0
+    keep = res_obs < 2.0
     n_alive = int((np.bincount(obs_c[keep], minlength=n_cl) >= 2).sum())
     if not n_alive:
         print(
@@ -4834,16 +4796,9 @@ def rotation_only_hypothesis(
         )
         return None
 
+    # Each direction is the mean of its posed rays, so no observation fits it
+    # by construction and every row of the fraction is a measurement.
     inl = float((res_live < 2.0).sum() / max(len(res_live), 1))
-    # The reference observation of each cluster fits by construction, so the
-    # fraction over the REMAINING rows is the part of the number the model
-    # actually earned.  Reported beside it rather than in place of it: the
-    # manifest's `inlier_pct` stays the finite hypotheses' measure, over every
-    # member observation of the posed frames.
-    is_ref = np.zeros(len(rows), bool)
-    is_ref[first] = True
-    earned = res_live[~is_ref]
-    inl_earned = float((earned < 2.0).mean()) if len(earned) else 0.0
     reach = capture_reach(np.nonzero(posed)[0])
     # CROSS-LAYER MATERIALITY: how much of what this layer prices its finite
     # sibling could not.  It is the number that says whether the far layer is
@@ -4871,11 +4826,9 @@ def rotation_only_hypothesis(
         # The frames this layer was restricted to, when it was: a group layer's
         # provenance is its sibling's frame set.
         "seed_frames": None if images is None else images,
-        # Evidence channels the evolution corpus reads off the layer: its size,
-        # the part of its inlier fraction it earned past the reference rays, and
-        # the far field it prices that its finite sibling does not.
+        # Evidence channels the evolution corpus reads off the layer: its size
+        # and the far field it prices that its finite sibling does not.
         "n_points_infinity": int(n_alive),
-        "inl_earned": float(inl_earned),
         "far_rows": int(len(rows)),
         "obs_beyond_sibling": extra.get("obs_beyond_sibling"),
     }
@@ -4919,10 +4872,7 @@ def rotation_only_hypothesis(
     print(
         f"  rotation-only ({scope}"
         + ("" if paired_with is None else f", paired with h{paired_with}")
-        + f"): {n_alive} points at infinity, {len(rows)} member "
-        f"observations of which {int(is_ref.sum())} are reference rays "
-        f"(exact by construction); inlier<2px over the rest "
-        f"{100 * inl_earned:.1f}%"
+        + f"): {n_alive} points at infinity, {len(rows)} member observations"
         + (
             ""
             if "obs_beyond_sibling" not in extra
@@ -5453,7 +5403,6 @@ def far_field_layers(rung, pairs, data_full, f_rot, f_src, far_idx):
                 n_posed=int(built["posed"].sum()),
                 n_points=built["n_points_infinity"],
                 inlier_2px=built["inl"],
-                inlier_2px_earned=built["inl_earned"],
                 reach=built["reach"],
                 far_rows=built["far_rows"],
                 obs_beyond_sibling=built["obs_beyond_sibling"],
@@ -5497,7 +5446,6 @@ def capture_far_layer(rung, far_idx, data_full, f_rot, f_src):
             n_posed=int(cap_far["posed"].sum()),
             n_points=cap_far["n_points_infinity"],
             inlier_2px=cap_far["inl"],
-            inlier_2px_earned=cap_far["inl_earned"],
             reach=cap_far["reach"],
             far_rows=cap_far["far_rows"],
         )
@@ -6568,10 +6516,9 @@ def run_pipeline(
 
         Memoized on the outcome, and computed only for attempts the ladder
         actually compares -- a pass with one attempt makes no ranking decision
-        and pays nothing.  The fit is the far layer's own machinery
-        (`ray_rotation_edges`, `rotation_spanning_tree`) on the attempt's
-        working set and frames, so what ranks the attempt here is the same
-        object that will later be committed beside it."""
+        and pays nothing.  The fit is the far layer's own (`far_field_fit`) on
+        the attempt's working set and frames, so what ranks the attempt here is
+        the same object that will later be committed beside it."""
         if "evidence" in att:
             return att["evidence"]
         o_c, o_i, o_u = att["wk"][0], att["wk"][1], att["wk"][2]
@@ -6579,49 +6526,17 @@ def run_pipeline(
         ev = {"dis": None, "shared": 0, "beyond": None, "far_rows": 0}
         att["evidence"] = ev
         n_live = int(len(np.unique(o_i)))
-        max_pairs = max(120, 4 * n_live)
-        min_corr, min_inl = ray_rotation_floors(o_c, o_i, nw, n_cl_w, max_pairs)
-        found = ray_rotation_edges(
-            o_c,
-            o_i,
-            o_u,
-            nw,
-            n_cl_w,
-            f_far,
-            max_pairs=max_pairs,
-            min_corr=min_corr,
-            min_inliers=min_inl,
-        )
-        chained = None if found is None else rotation_spanning_tree(found[2], nw)
-        if chained is None:
+        far = far_field_fit(o_c, o_i, o_u, nw, n_cl_w, f_far, n_live)
+        if far["posed"] is None:
             return ev
-        rv_rot, abs_rot = chained
-        pd_rot = np.zeros(nw, bool)
-        pd_rot[list(abs_rot)] = True
         ev["shared"], ev["dis"] = relative_rotation_disagreement(
-            att["rvec"], att["posed"], rv_rot, pd_rot
+            att["rvec"], att["posed"], far["rvec"], far["posed"]
         )
         # Absorption: of the far layer's own priced rows, how many the
         # attempt's finite structure does not also price.  Measured at the
         # attempt's probe focal, which is the geometry it actually holds.
-        rot = Rotation.from_rotvec(rv_rot).as_matrix()
-        cam = make_cam(f_far)
-        rows = np.nonzero(pd_rot[o_i])[0]
-        if not len(rows):
-            return ev
-        d_loc = cam.pixel_to_ray_batch(np.ascontiguousarray(o_u[rows]))
-        d_w = np.einsum("nji,nj->ni", rot[o_i[rows]], d_loc)
-        d_w /= np.maximum(np.linalg.norm(d_w, axis=1, keepdims=True), 1e-12)
-        # The reference ray of each cluster: its first posed row, which the
-        # loader's canonical member order makes the stored reference member
-        # whenever that member's frame is posed.
-        uniq, first = np.unique(o_c[rows], return_index=True)
-        dirs = np.full((n_cl_w, 3), np.nan)
-        dirs[uniq] = d_w[first]
-        x_cam = np.einsum("nij,nj->ni", rot[o_i[rows]], dirs[o_c[rows]])
-        proj = cam.ray_to_pixel_batch(np.ascontiguousarray(x_cam))
-        r_far = np.linalg.norm(proj - o_u[rows], axis=1)
-        far_in = np.isfinite(r_far) & (r_far < 2.0)
+        rows = np.nonzero(far["posed"][o_i])[0]
+        far_in = far["res"][rows] < 2.0
         priced = finite_priced_rows(
             att["rvec"],
             att["tvec"],
