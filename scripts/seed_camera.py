@@ -4,12 +4,11 @@
 """Camera context, triangulation and `.sfmr` writers of the seed pipeline.
 
 Holds the per-run camera context -- image size, radial chart, focal, spline
-coefficients -- that every camera the seed builds is made from, the
-model-generic depth and field tests taken against it, `triangulate`, the one triangulation both scripts call, `quaternions_wxyz`,
-which converts the poses `triangulate` and the growth loops hold to the
-quaternions the core bindings take, the
-densification that triangulates every cluster at final poses, and the
-release-grade writers that put the result on disk.
+coefficients -- that every camera the seed builds is made from, `triangulate`,
+the one triangulation both scripts call, `quaternions_wxyz`, which converts the
+poses `triangulate` and the growth loops hold to the quaternions the core
+bindings take, the densification that triangulates every cluster at final
+poses, and the release-grade writers that put the result on disk.
 
 The camera context here is the seed's ONLY one: `scripts/exp_fast_seed.py`
 re-exports `set_camera_context`, `camera_context`, `make_cam`,
@@ -159,17 +158,9 @@ def spline_model(model=None):
     return (*SPLINE_MODEL[chart], chart == "fisheye")
 
 
-def _d_of_theta(theta, fisheye_chart=None):
-    """The chart's radial coordinate at incidence angle ``theta``: the angle
-    itself on the fisheye chart, ``tan(theta)`` on the perspective one."""
-    if fisheye_chart is None:
-        fisheye_chart = spline_model()[2]
-    return theta if fisheye_chart else np.tan(theta)
-
-
 def _theta_of_d(d, fisheye_chart=None):
-    """The incidence angle at radial coordinate ``d`` — inverse of
-    :func:`_d_of_theta`."""
+    """The incidence angle at radial coordinate ``d``: ``d`` itself on the
+    fisheye chart, ``arctan(d)`` on the perspective one."""
     if fisheye_chart is None:
         fisheye_chart = spline_model()[2]
     return d if fisheye_chart else np.arctan(d)
@@ -177,16 +168,14 @@ def _theta_of_d(d, fisheye_chart=None):
 
 def fisheye_stage1():
     """Whether a FISHEYE-CHART camera context is installed — the single test
-    every Phase-4 branch is gated on, and the one ``exp_fast_seed`` gates its
-    own fisheye-native path on.  The fisheye chart only ever arrives through
+    ``exp_fast_seed`` gates its own fisheye-native path on.  The fisheye chart only ever arrives through
     ``set_camera_context``, which stage 1 calls on a CONFIRMED both-cells
     verdict, so no capture the arbitration did not confirm as fisheye can reach
     any fisheye branch.
 
     A question about the CHART, not about the lens: what the branches gated here
-    ask — the ray-range depth measure, the imaged-cone field test — is whether
-    the map images past 90 degrees, which is settled by the chart alone and
-    unmoved by how many knots the run has grown."""
+    ask is whether the map images past 90 degrees, which is settled by the
+    chart alone and unmoved by how many knots the run has grown."""
     return spline_model()[2]
 
 
@@ -317,65 +306,6 @@ def bundle_adjust_one_camera(
     )
     out["focal"], out["bspline_coefficients"] = focal_and_spline(out["cameras"][0])
     return out
-
-
-def _cam_depth(p_cam):
-    """Model-aware "distance in front" of CANONICAL camera-frame points.
-
-    ``-z`` for the perspective family (the canonical camera looks down -Z), the
-    ray RANGE ``|p|`` under a fisheye context.  Past 90 degrees off axis ``-z``
-    is negative, so every ordering, median and ratio taken over it inverts on
-    exactly the periphery a >180 degree capture exists to image; the range is
-    the distance those observations actually sit at, and the two agree on axis.
-    Broadcasts over the last axis, so it takes an ``(n, 3)`` block or one row."""
-    if fisheye_stage1():
-        return np.linalg.norm(p_cam, axis=-1)
-    return -np.asarray(p_cam)[..., 2]
-
-
-def _in_field(cam, p_cam):
-    """Whether CANONICAL camera-frame points lie inside the cone ``cam`` images.
-
-    Perspective family: the half-space in front, ``-z > 0`` — equivalently
-    ``theta < 90 deg``.  A fisheye's imaged cone is not that half-space, so the
-    same statement is made model-generically: ``theta <= r_max / f``, with
-    ``r_max`` the INSCRIBED image-circle radius (half the smaller image
-    dimension), i.e. the largest off-axis angle the sensor carries.  For a
-    pinhole the two coincide; for the equidistant map the pinhole form would
-    discard the whole 90-degree-plus annulus, which is 18-37% of every fisheye
-    entry's detected features."""
-    p = np.asarray(p_cam, dtype=np.float64)
-    if not fisheye_stage1():
-        return -p[..., 2] > 0
-    rng = np.linalg.norm(p, axis=-1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        theta = np.arccos(np.clip(-p[..., 2] / np.maximum(rng, 1e-300), -1.0, 1.0))
-    return (rng > 0) & (theta <= _field_theta_max(cam))
-
-
-def _field_d_max(cam):
-    """The largest radial coordinate ``cam`` images: its chart's coordinate at
-    the inscribed image circle's rim — the incidence angle ``theta`` on the
-    fisheye chart, the normalized image-plane radius ``rho = tan(theta)`` on the
-    perspective one.
-
-    On a model that can carry a radial correction (the seed's own
-    SFMTOOL_FISHEYE / SFMTOOL_PINHOLE, or a legacy SIMPLE_RADIAL_FISHEYE) the
-    pixel radius is ``f * (d + delta(d))``, so the rim is read back through the
-    model's own inverse.  On one that cannot it is ``f * d`` and the rim is
-    ``r_max / f`` outright."""
-    r_max = 0.5 * min(cam.width, cam.height)
-    if cam.model in ("SIMPLE_RADIAL_FISHEYE", "SFMTOOL_FISHEYE", "SFMTOOL_PINHOLE"):
-        cx, cy = cam.principal_point
-        ray = cam.pixel_to_ray(cx + r_max, cy)
-        theta = float(np.arccos(np.clip(-ray[2], -1.0, 1.0)))
-        return _d_of_theta(theta, spline_model(cam.model)[2])
-    return r_max / float(cam.focal_lengths[0])
-
-
-# The fisheye entry point: on the fisheye chart the radial coordinate IS the
-# incidence angle, which is the reading ``_in_field`` and its callers take.
-_field_theta_max = _field_d_max
 
 
 # ── Perspective conversion + triangulation ───────────────────────────────────
