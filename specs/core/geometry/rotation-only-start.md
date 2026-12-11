@@ -327,7 +327,8 @@ keep = fit["residuals_px"] < 2.0        # its membership mask: posed, not refuse
 
 with `obs_c` nondecreasing, `cam` the prototype's camera at its focal
 `f_rot`, and `n_img` its image table's length (a group layer passes, as
-`image_count`, the count of its group's images that have observations). A
+`image_count`, the count of its group's images that have observations, and
+the ladder's evidence the count of its attempt's working-set images). A
 member needs three posed images. The rule's defaults are the prototype's
 capture-scope settings: a budget of `max(120, 4 n)` pairs and a
 shared-cluster floor read off the budget's rank and clamped to `[8, 30]`. The
