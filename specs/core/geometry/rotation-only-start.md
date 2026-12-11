@@ -344,17 +344,18 @@ and the fixed ones its rotation core still uses (120 pairs, floors 30 and
 
 The prototype's rotation core, `rotation_core_rays`, makes the same calls at
 those fixed settings: `min_pairs=120`, `pairs_per_image=0` and both
-shared-cluster clamps at 30, which is its former rule of the 120 pairs
-sharing the most clusters among those sharing at least 30, pair for pair, and
-`ray_rotation_edges` at its defaults. It fixes its metric gauge on a ray-space
-essential pair `(a, b)` and needs the averaged rotations to agree with that
-pair's relative rotation, so it adds the pair as one more edge, weighted by
-the sum of every other edge's inlier count. That edge is heavier than any
-other, so the tree takes it first, and in the chordal mean at `a` or `b` it
-weighs at least as much as all that image's other edges together. The core
-then multiplies every rotation by `a`'s inverse, so `a` has the identity
-rotation, and treats the images outside the averaging's component as outside
-its skeleton. The averaging still moves `b` off the pair's rotation a little:
+shared-cluster clamps at 30, which pick the 120 pairs sharing the most
+clusters among those sharing at least 30, and `ray_rotation_edges` at its
+defaults. It fixes its metric gauge on a ray-space essential pair `(a, b)`
+and needs the averaged rotations to agree with that pair's relative rotation,
+so it adds the pair as one more edge, weighted by the sum of every other
+edge's inlier count. That edge is heavier than any other, so the tree takes
+it first, and in the chordal mean at `a` or `b` it weighs at least as much as
+all that image's other edges together. Since `average_rotations` keeps only
+the largest component, the core passes it only the edges of the component
+`(a, b)` is in, and those images are its skeleton. It then multiplies every
+world-to-camera rotation on the right by `a`'s inverse, so `a` has the
+identity rotation. The averaging still moves `b` off the pair's rotation a little:
 on the eight pick-suite captures only `KerryPark480` reaches this core, and
 there `b`'s rotation relative to `a`'s ends 0.06° from the pair's on the
 22-image core and 0.28° to 0.29° on the 3-image cores of later attempts.
