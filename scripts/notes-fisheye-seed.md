@@ -17,6 +17,9 @@ escalation verdict, so the pinhole fleet stays byte-inert at every step.
    > so an unconfirmed one stays annotation-only exactly as before and
    > the escalation gate itself is unchanged. The pinhole fleet A/B is
    > unchanged as a gate and still passes byte-identically._
+   >
+   > _Updated (2026-12-11): the override is gone. A confirmed verdict always
+   > routes, and `fisheye_routing_override` no longer exists._
 2. **Single-parameter equidistant in the seed.** The seed solves
    `θ = r/f` only, represented as `SimpleRadialFisheye` with `k1 = 0` —
    the exact `SimplePinhole` analog (one focal, centered principal
@@ -1694,6 +1697,9 @@ both-cells confirmation rule exists to reject. A force switch would route a
 rectilinear capture to a fisheye seed. And a capture with no verdict at all has
 no equidistant focal to build a context from, so there is nothing for a force
 switch to force. The override is therefore a veto, never a promotion.
+
+> _Status (2026-12-11): the override has since been removed; a confirmed
+> verdict always routes, and `SFMTOOL_FISHEYE_SEED` is no longer read._
 
 The flip is invisible to the pinhole fleet by construction and by measurement:
 no fleet entry earns a confirmed verdict except the four fisheye ones, and the

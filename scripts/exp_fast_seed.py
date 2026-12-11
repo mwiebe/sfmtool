@@ -36,10 +36,9 @@ geometry supports as fast as possible, and commit every one of them.
   5. The evaluation battery measures every committed member and attaches
      the evidence to its manifest entry and its corpus record.
 
-Run: pixi run -e dev python scripts/exp_fast_seed.py <workspace> [ref.sfmr]
+Run: pixi run -e dev python scripts/exp_fast_seed.py <workspace>
 
-Prints the focal + camera errors vs the reference solve (when one exists) and
-writes `<workspace>/sfmr/candidate_solves/`: one release per committed member
+Writes `<workspace>/sfmr/candidate_solves/`: one release per committed member
 plus a manifest carrying each member's record and evaluation block.  That
 directory is the product -- the whole set, nothing discarded, no winner
 stamped.
@@ -77,14 +76,13 @@ from sfmtool.reconstruction import select_point_subset_of_tracks
 import seed_camera
 
 WS = Path(sys.argv[1] if len(sys.argv) > 1 else "e_seoul_ws")
-REF = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 _T0 = time.perf_counter()
 # The cluster SELECTION the exploration actually solves on: the derivation
 # `load_clusters` admitted (reference/kept members, the coarse top-N cut,
 # optional thinning restriction, span filter).  The hypothesis loop derives
 # every complement admission from it.
 _SEL_MATCHES = None
-# The loader's own context (image table, admission span, warp passthrough), so
+# The loader's own context (image table, admission span), so
 # the hypothesis loop can repackage a derived selection exactly like the
 # admission it came from.
 _LOAD_CTX = {}
@@ -128,12 +126,12 @@ VOTE_DRAWS = max(1, int(os.environ.get("SFMTOOL_VOTE_DRAWS", "5")))
 # near-affine core — a sliver of a long orbit fits ANY focal at high inlier
 # fraction (living-room: 86% inliers at f 45% off) — and the shell is what
 # makes the scan discriminate and the released f converge.
-SHELL = int(os.environ.get("SFMTOOL_SHELL", "6"))
+SHELL = 6
 # Per-image BA row cap (see MAX_CL): BA cost stays flat as the shell widens
 # the image set.
 OBS_PER_IMG = int(os.environ.get("SFMTOOL_OBS_PER_IMG", "250"))
 # Anchor-cluster budget for the photometric verification pass.
-N_ANCHORS = int(os.environ.get("SFMTOOL_ANCHORS", "400"))
+N_ANCHORS = 400
 # NEAR-STATIC GATE.  A probed core whose translation parallax is under this
 # many degrees is rejected as a seed: a video's most-mutually-covisible frames
 # are where the camera moved least, and such a core fits ANY focal at high
@@ -286,16 +284,9 @@ def timings_block():
 # gate) can reach them under either name.
 #
 # ROUTING.  A CONFIRMED equidistant verdict — the kernel's corroborated one,
-# acted on in ``route_camera_model`` — installs the fisheye context, and it
-# does so BY DEFAULT: routing needs no opt-in.  SFMTOOL_FISHEYE_SEED is an
-# OVERRIDE on that decision, not a precondition for it:
+# acted on in ``route_camera_model`` — installs the fisheye context, always.
 #
-#   unset (or anything but "0")  route on a confirmed verdict — the default.
-#   "0"                          never route: the verdict stays an annotation,
-#                                the seed solves pinhole and degrades gracefully
-#                                (center-out).
-#
-# What no setting can do is route WITHOUT a confirmed verdict.  An unconfirmed
+# Nothing routes WITHOUT a confirmed verdict.  An unconfirmed
 # verdict stays annotation-only exactly as before, and that is load-bearing
 # rather than conservative: run unconditionally the arbitration claims three
 # rectilinear fleet captures (see VERDICT CONFIRMATION above), and all three win
@@ -321,16 +312,6 @@ def timings_block():
 # scanned over an equidistant band and RELEASED, so the commit bar's
 # focal-observability term and the scan-derived confidence flags apply to a
 # fisheye capture exactly as they do to a pinhole one.
-def fisheye_routing_override(value):
-    """The routing override's tri-state, factored out so it is testable.
-
-    ``"0"`` forces the fisheye branch off; anything else — unset, or any other
-    value — leaves the routing decision to the confirmed verdict.  See the block
-    comment above."""
-    return value != "0"
-
-
-FISHEYE_SEED = fisheye_routing_override(os.environ.get("SFMTOOL_FISHEYE_SEED"))
 
 # The shared context's own accessors, re-exported: `set_camera_context` installs
 # the base model and focal (and, from the finalization's spline rung, the
@@ -398,11 +379,9 @@ EDGE_SCAN_DROP = 0.005
 VOTE_BAND_FLOOR_LOG = float(np.log(1.02))
 
 # Trim bar (px) on the rotation core's rotation-locked translation resection,
-# and a per-resection trace of the residual distribution it trims.  Both are
-# experiment handles for re-deriving the bar (Phase 6, Item 3): Phase 5's
-# resection fix put the whole periphery back into that residual population, so
-# the bar is worth re-measuring rather than inheriting.  Default unchanged.
-RESECT_MAX_PX = float(os.environ.get("SFMTOOL_RESECT_MAX_PX", "8.0"))
+# measured in Phase 6, Item 3 (scripts/notes-fisheye-seed.md), and a
+# per-resection trace of the residual distribution it trims.
+RESECT_MAX_PX = 8.0
 RESECT_TRACE = os.environ.get("SFMTOOL_RESECT_TRACE", "0") == "1"
 # Survivor floor of that resection, read by the kernel on its final kept set
 # rather than on every trim round, and the factor its one retry widens the
@@ -492,7 +471,7 @@ def bootstrap_module():
 # ── Data loading ─────────────────────────────────────────────────────────────
 
 
-def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None):
+def repackage_selection(sel_h, names, dims):
     """A cluster selection handle as the flat observation dict stage 1 solves
     on: one row per member, cluster ids dense in the handle's own numbering,
     plus the global admission rank (member count descending, cluster-id
@@ -514,7 +493,7 @@ def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None)
     # The backbone's own geometry (.matches v6), stored float32 and widened
     # here because everything downstream solves in float64.  The shape is the
     # member's ABSOLUTE affine shape S: the map from the detector's canonical
-    # unit frame onto this member's image pixels.  Only the warp passthrough
+    # unit frame onto this member's image pixels.  Only the candidate battery
     # reads it; the geometry the seed solves on is the position, so no `.sift`
     # file is opened here at all.
     uv_raw = np.asarray(sel_h.member_positions(), dtype=np.float64)
@@ -543,28 +522,12 @@ def repackage_selection(sel_h, names, dims, want_warp=False, refine_radius=None)
         "n_img": len(names),
         "n_cl": n_sel,
     }
-    if seed_eval_on():
-        # The candidate battery's warp channel reads the member's ABSOLUTE
-        # shape S, which is this same leading 2x2: two members of one cluster
-        # carry the measured pixel-to-pixel warp `S_j S_i^-1` between their
-        # images.  Carried here rather than re-parsed, so the battery costs the
-        # file no second read; the rows are the observation rows, so it indexes
-        # exactly like `obs_uv`.
-        out["obs_shape"] = np.ascontiguousarray(shapes, dtype=np.float64)
-    if want_warp:
-        # The surfel writer wants the REFERENCE-RELATIVE warp, which the file
-        # does not store: recover it as W = S.S_ref^-1 through each cluster's
-        # own reference member (`seed_camera.relative_warps`).
-        import seed_camera as B
-
-        # In the file's member order, where `reference_members` indexes, then
-        # carried into the canonical order with every other member column.
-        out["obs_warp"] = np.ascontiguousarray(
-            B.relative_warps(shapes_raw, obs_c, sel_h.reference_members)[perm],
-            dtype=np.float64,
-        )
-        out["obs_ref"] = (np.asarray(sel_h.member_status) == 0)[perm]
-        out["refine_radius"] = refine_radius
+    # The candidate battery's warp channel reads the member's ABSOLUTE shape S,
+    # which is this same leading 2x2: two members of one cluster carry the
+    # measured pixel-to-pixel warp `S_j S_i^-1` between their images.  Carried
+    # here rather than re-parsed, so the battery costs the file no second read;
+    # the rows are the observation rows, so it indexes exactly like `obs_uv`.
+    out["obs_shape"] = np.ascontiguousarray(shapes, dtype=np.float64)
     return out
 
 
@@ -684,8 +647,6 @@ class Rung:
     min_span: int = 2
     names: tuple = ()
     dims: tuple = ()
-    want_warp: bool = False
-    refine_radius: float = 0.0
     # ── exploration cost controls, both defaulting to the measured behaviour ──
     #: Photometric verification of a widened window: ``full`` localizes anchors
     #: in every posed view and un-poses the frames that keep too little support;
@@ -772,13 +733,7 @@ class Rung:
         sel = self.handle.select_clusters(
             min_span=self.min_span, restrict_cluster_ids=[int(c) for c in top]
         )
-        d = repackage_selection(
-            sel,
-            self.names,
-            self.dims,
-            want_warp=self.want_warp,
-            refine_radius=self.refine_radius,
-        )
+        d = repackage_selection(sel, self.names, self.dims)
         d["local_admission"] = {
             "n_clusters": int(d["n_cl"]),
             "min_radius_px": float(r_loc[top].min()),
@@ -1063,9 +1018,7 @@ def rung1_n():
         return RUNG1_DEFAULT_N
 
 
-def make_rung(
-    handle, m_cl, m_img, radius, n_full, names, dims, min_span, want_warp, rr
-):
+def make_rung(handle, m_cl, m_img, radius, n_full, names, dims, min_span):
     """Build the run's `Rung`, staging directory included.
 
     The staging directory is emptied on creation: a previous run that died
@@ -1099,8 +1052,6 @@ def make_rung(
         min_span=min_span,
         names=names,
         dims=dims,
-        want_warp=want_warp,
-        refine_radius=rr,
     )
 
 
@@ -1120,24 +1071,12 @@ def load_clusters():
     """
     from sfmtool.fileio import MatchesFile
 
-    override = os.environ.get("SFMTOOL_MATCHES")
-    patches = (
-        [Path(override)]
-        if override
-        else sorted(WS.glob("matches/*-clusters-patches.matches"))
-    )
+    patches = sorted(WS.glob("matches/*-clusters-patches.matches"))
     mfile = MatchesFile(patches[0])
     names = list(mfile.image_names)
     dims = [(int(w), int(h)) for w, h in np.asarray(mfile.image_dims)]
 
-    min_span = max(2, int(os.environ.get("SFMTOOL_MIN_SPAN", "2")))
-
-    # Patch-frame passthrough, snapshot-gated: the debug checkpoints are written
-    # through `seed_camera.save_sfmr`, which builds each point's surfel frame
-    # from the member's stored 2x2 warp (the affine's leading block).  With
-    # snapshots off (the default) the arrays are never built and the loader is
-    # byte-identical to before.
-    want_warp = bool(os.environ.get("SFMTOOL_SEED_SNAPSHOT_DIR"))
+    min_span = 2
 
     # Native admission: the matches-format select_clusters derivation is
     # exactly this loader's predicate (drop unrefinable clusters, keep
@@ -1157,8 +1096,7 @@ def load_clusters():
     # The radius is read off the stored affines (no `.sift` read): the leading
     # 2x2 is the member's absolute shape S, whose two column norms average to
     # the detector's affine SCALE.  The patch half-extent in image pixels is
-    # `refine_radius x scale` -- the same reading `seed_camera.save_sfmr` sizes
-    # a surfel by.  ANY member over the bar qualifies the cluster: a coarse
+    # `refine_radius x scale`.  ANY member over the bar qualifies the cluster: a coarse
     # feature seen coarsely once is a coarse feature, and the cluster's other
     # members are its own matches, not independent evidence.
     #
@@ -1199,8 +1137,6 @@ def load_clusters():
         names,
         dims,
         min_span,
-        want_warp,
-        mfile.refine_radius,
     )
     rung.n_clusters_total = n_before
     rung.vote_clusters = n_before
@@ -1263,15 +1199,8 @@ def load_clusters():
         # the file the pipeline solved from rather than looking for one.
         "matches_path": Path(patches[0]),
         "min_span": min_span,
-        "want_warp": want_warp,
-        "refine_radius": mfile.refine_radius,
     }
-    return (
-        repackage_selection(
-            sel_h, names, dims, want_warp=want_warp, refine_radius=mfile.refine_radius
-        ),
-        rung,
-    )
+    return repackage_selection(sel_h, names, dims), rung
 
 
 # ── Pairwise focal vote (Bougnoux + rotation self-calibration) ───────────────
@@ -1306,8 +1235,8 @@ def _fill_verdict(out, est):
     column carries certified rotation-cell mass.  Run unconditionally the
     bare verdict claims three rectilinear fleet captures, and all three win
     on the epipolar cell alone (see VERDICT CONFIRMATION above).  An
-    unconfirmed verdict is annotation-only under every override setting, so
-    a wrong verdict still costs at most a wrong label."""
+    unconfirmed verdict is annotation-only, so a wrong verdict still costs at
+    most a wrong label."""
     # The escalated vote table.  The verdict fields are read off `est`; the
     # per-column masses and spreads the annotation and the transcript state are
     # only in the table, so they are read there.
@@ -1372,13 +1301,11 @@ def route_camera_model(vote):
     """Route on a confirmed equidistant verdict — the one place the intrinsics
     estimate becomes capture state.
 
-    A CONFIRMED EquidistantFisheye verdict ROUTES by default: it installs the
+    A CONFIRMED EquidistantFisheye verdict ROUTES: it installs the
     equidistant camera context, so stage 1 and the finalization solve the map
     the capture actually obeys instead of a pinhole approximation of it, and
-    it swaps ``vote``'s parallax diagnostics to the winning column's.
-    ``SFMTOOL_FISHEYE_SEED=0`` refuses the routing and leaves the verdict an
-    annotation (see the camera-context block above).  No confirmed verdict is
-    a no-op.
+    it swaps ``vote``'s parallax diagnostics to the winning column's.  No
+    confirmed verdict is a no-op.
 
     An equidistant focal is not a pinhole focal.  It parameterizes
     `theta = r/f`, not `r = f*tan(theta)`; the two agree only near the axis
@@ -1400,15 +1327,10 @@ def route_camera_model(vote):
         f"model, corroborated by both cells (f_equidistant ~ {eq_txt} vs the "
         f"pinhole vote {pin_txt})."
     )
-    # Routing.  The confirmed verdict routes by default; the override can
-    # refuse, and a verdict with no equidistant focal has nothing to route to.
-    # Either way the run stays pinhole and says so.
-    if not FISHEYE_SEED or f_eq is None:
-        why_not = (
-            "SFMTOOL_FISHEYE_SEED=0"
-            if not FISHEYE_SEED
-            else "the confirmed verdict carries no equidistant focal"
-        )
+    # Routing.  The confirmed verdict routes; a verdict with no equidistant
+    # focal has nothing to route to, so the run stays pinhole and says so.
+    if f_eq is None:
+        why_not = "the confirmed verdict carries no equidistant focal"
         print(
             f"{detected}  NOT ROUTED ({why_not}): the seed solve proceeds on "
             "the pinhole vote and will degrade gracefully (center-out), which "
@@ -1636,19 +1558,11 @@ def factorize_window(obs_c, obs_i, u, imgs, min_span=3):
     upgraded = fac.metric_upgrade()
     hyps = []
     if upgraded is not None:
-        # The factorization's own 3D points ride along with each hypothesis, in
-        # that hypothesis' metric frame (M_i·A = s_i·R_i[:2], so Y = A^-1·X) —
-        # the debug snapshot needs the structure the factorization produced, not
-        # a re-derivation of it.  Off (no snapshots) nothing is converted.
-        x_aff = np.asarray(fac.points) if snapshots_on() else None
         for hyp in upgraded:
             rot = np.asarray(hyp.rotations)
             scale = np.asarray(hyp.scales)
             if (scale[used] > 0).all():
-                pts_m = None
-                if x_aff is not None:
-                    pts_m = x_aff @ np.linalg.inv(np.asarray(hyp.gauge)).T
-                hyps.append((rot, scale, t_aff, pts_m))
+                hyps.append((rot, scale, t_aff))
     return hyps, used, window_spans(obs_c, obs_i, imgs, 2)
 
 
@@ -1691,12 +1605,12 @@ def perspective_init(rot, scale, t_cam, used, f0):
 
 # Keypoint localization tolerance the angular bounds derive from (the column
 # scan's SCAN_TOL_PX).
-FISHEYE_TOL_PX = float(os.environ.get("SFMTOOL_FISHEYE_TOL_PX", "3.0"))
+FISHEYE_TOL_PX = 3.0
 # Correspondences per pair fed to the ray estimators (deterministic stride
 # subsample); the column scan caps at the same 600.
-FISHEYE_PAIR_CORR = int(os.environ.get("SFMTOOL_FISHEYE_PAIR_CORR", "600"))
+FISHEYE_PAIR_CORR = 600
 # Minimal samples drawn per ray estimate.
-FISHEYE_PAIR_SAMPLES = int(os.environ.get("SFMTOOL_FISHEYE_SAMPLES", "256"))
+FISHEYE_PAIR_SAMPLES = 256
 # A pair needs this many shared clusters before it is worth an estimate.
 FISHEYE_PAIR_MIN_CORR = 30
 # Cheiral support a ray-space pair init must muster to seed a window.
@@ -1711,9 +1625,8 @@ FISHEYE_ROT_MIN_INL = 20
 
 # ``fisheye_stage1`` -- True when stage 1 runs its fisheye-native path -- is the
 # shared context's own test, re-exported near the top of this module.  The
-# context is installed only on a CONFIRMED equidistant verdict (which routes by
-# default, unless SFMTOOL_FISHEYE_SEED=0 refuses it), so that single test is the
-# whole gate: a capture the arbitration did not confirm as fisheye can never
+# context is installed only on a CONFIRMED equidistant verdict, so that single
+# test is the whole gate: a capture the arbitration did not confirm as fisheye can never
 # reach any code below.
 
 
@@ -1990,10 +1903,7 @@ def fisheye_window_seed(obs_c, obs_i, u, imgs, f):
 
 def grow_to_cap_rays(groups, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
     """Fisheye analog of ``grow_to_cap``: ray-space window seeds, then the
-    shared P3P growth loop.
-
-    No snapshot hook: checkpoint ``00-affine`` records an affine factorization
-    the fisheye branch does not perform.  Checkpoints 01-04 are unchanged."""
+    shared P3P growth loop."""
     cands = []
     for imgs in groups:
         cand = fisheye_window_seed(obs_c, obs_i, u, imgs, f0)
@@ -2280,29 +2190,19 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
 # ── Geometry kernels ─────────────────────────────────────────────────────────
 
 
-# ── Seed snapshots (debug) ───────────────────────────────────────────────────
+# ── Stage-1 checkpoints ──────────────────────────────────────────────────────
 #
-# SFMTOOL_SEED_SNAPSHOT_DIR names a directory; when it is set the seed stage
-# writes a .sfmr at each pipeline checkpoint so every intermediate state can be
-# opened in the SfM Explorer.  Unset (the default) every hook below returns
-# immediately and the run is byte-identical.  Stage 1 owns checkpoints 0-4:
+# Stage 1 names its checkpoints in the census lines `stage1_census` prints
+# under SFMTOOL_STAGE_DUMPS:
 #
-#   00-affine-<pass>-<n>   the raw affine factorization (far-pinhole embedding)
 #   01-probe-<pass>-<a>    the perspective-initialized probe core at f_probe
 #   02-widen-<pass>-<a>    after the widen ladder
 #   03-verify-<pass>-<a>   after the photometric verify un-posing
 #   04-release-<pass>      the pass's released estimate
 #
-# <pass> is the run_pipeline pass tag — always "nosel", kept as a literal so
-# existing snapshot names do not move.
-# <a> counts probe attempts within the pass and <n> the factorization
-# hypotheses (two seed groups x two reflections per chunk).  Checkpoints 5-7
-# (dense / embed / culled) are written by the seed finalization.
-_SNAP = {"tag": "nosel", "n_affine": 0, "n_attempt": 0}
-
-
-def snapshots_on():
-    return bool(os.environ.get("SFMTOOL_SEED_SNAPSHOT_DIR"))
+# <pass> is the run_pipeline pass tag, "nosel" with a "-h<k>" suffix past the
+# first hypothesis, and <a> counts probe attempts within the pass.
+_CENSUS = {"tag": "nosel", "n_attempt": 0}
 
 
 def _snap_full_frame(data, keep, rvec, tvec, posed, f):
@@ -2353,16 +2253,6 @@ def stage1_census(tag, data, keep, posed):
         print(f"  [stage1-census {tag} FAILED: {type(exc).__name__}: {exc}]")
 
 
-def seed_snap(tag, data, keep, f, rvec, tvec, pts, posed, extra=None):
-    """One stage-1 checkpoint (no-op unless snapshots are enabled)."""
-    stage1_census(tag, data, keep, posed)
-    if not snapshots_on():
-        return
-    B = bootstrap_module()
-    rv, tv, pd = _snap_full_frame(data, keep, rvec, tvec, posed, f)
-    B.seed_snapshot(tag, data, f, rv, tv, pts, pd, extra_tool_options=extra)
-
-
 # ── The evolution corpus (SFMTOOL_SEED_EVO_DUMP) ────────────────────────────
 #
 # `SFMTOOL_SEED_EVO_DUMP=<dir>` records the rung's WHOLE EXPLORATION, not just
@@ -2385,10 +2275,8 @@ def seed_snap(tag, data, keep, f, rvec, tvec, pts, posed, extra=None):
 # serial is allocated when its PROBE lands and never reused, so the same number
 # names it whether it went on to commit or was dropped two lines later.
 #
-# The dump is instrumentation: it never steers.  It does not touch
-# `snapshots_on()` (which disables the memos and turns on the warp
-# passthrough), and with the variable unset every hook returns before it
-# reads anything.
+# The dump is instrumentation: it never steers.  With the variable unset every
+# hook returns before it reads anything.
 _EVO = {"resolved": False, "dir": None, "serial": 0, "cands": {}, "order": []}
 
 
@@ -2590,7 +2478,6 @@ def evo_stage(
             pd,
             extra_tool_options={"evo_candidate": str(serial), "evo_stage": stage},
             path=evo_dir() / f"{tag}.sfmr",
-            release_grade=True,
         )
         row["file"] = None if written is None else Path(written).name
     except Exception as exc:  # noqa: BLE001 -- instrumentation never kills the run
@@ -2645,99 +2532,6 @@ def evo_write(**capture):
         f"artifacts -> {out.parent} [{elapsed():.1f}s]"
     )
     return out
-
-
-def _affine_depth_span(rot, used, pts_metric):
-    """Depth span of the factorized points, in factorization world units.
-
-    ``pts_metric`` is the ALS structure in the hypothesis' metric frame
-    (Y = A^-1·X), so the span is the widest per-view depth (R_i[2]·Y) extent
-    over the points the factorization itself produced — including, on a window
-    whose depth direction is unobservable, the enormous relief the solve put
-    there (which is exactly what the snapshot is meant to show).  Measured
-    1st..99th percentile so a few stray points cannot inflate the focal.
-    """
-    if pts_metric is None:
-        return np.nan
-    y = np.asarray(pts_metric, dtype=np.float64)
-    y = y[np.isfinite(y).all(axis=1)]
-    if len(y) < 8:
-        return np.nan
-    z = np.asarray(rot, dtype=np.float64)[np.asarray(used, dtype=bool)][:, 2, :] @ y.T
-    return float(np.max(np.percentile(z, 99, axis=1) - np.percentile(z, 1, axis=1)))
-
-
-def snapshot_affine(
-    data, keep, u, n_cl, imgs, used, rot, scale, t_aff, pts_m, span2, hyp
-):
-    """Checkpoint 0: the RAW affine factorization, as a far-pinhole recon.
-
-    Weak perspective IS a pinhole placed far away: with the view's factorization
-    scale s_i (pixels per world unit) and a SHARED synthetic focal f_synth, view
-    i stands at distance d_i = f_synth / s_i — exactly the conversion
-    ``perspective_init`` performs.  f_synth is picked so every view stands at
-    100x the factorized structure's depth span (foreshortening error < 1%, i.e.
-    the affine limit the factorization assumes):
-
-        f_synth = 100 * (depth span) * max_i(s_i)   =>   d_i >= 100 * span.
-
-    The saved file declares what it is (``synthetic_weak_perspective``) and
-    carries the true affine numbers (the per-view scales) in its tool_options.
-    """
-    if not snapshots_on():
-        return
-    try:
-        sel, il, cl_ids, c2 = span2
-        used = np.asarray(used, dtype=bool)
-        uv = u[sel]
-        if int(used.sum()) < 2:
-            return
-        span = _affine_depth_span(rot, used, pts_m)
-        s_max = float(np.max(np.asarray(scale)[used]))
-        if not (np.isfinite(span) and span > 0.0 and np.isfinite(s_max) and s_max > 0):
-            print(
-                f"  [seed-snapshot 00-affine: degenerate factorization "
-                f"(depth span {span}); skipped]"
-            )
-            return
-        f_synth = 100.0 * span * s_max
-        rot_can, trans = perspective_init(rot, scale, t_aff, used, f_synth)
-        pts_w = triangulate(c2, il, uv, rot_can, trans, used, len(cl_ids), f_synth)
-        pts = np.full((n_cl, 3), np.nan)
-        pts[cl_ids] = pts_w
-        idx_full = np.asarray(keep, dtype=np.int64)[np.asarray(imgs, dtype=np.int64)]
-        n_all = data["n_img"]
-        rv = np.zeros((n_all, 3))
-        tv = np.tile([0.0, 0.0, -f_synth], (n_all, 1))
-        pd = np.zeros(n_all, bool)
-        rv[idx_full] = Rotation.from_matrix(rot_can).as_rotvec()
-        tv[idx_full] = trans
-        pd[idx_full] = used
-
-        B = bootstrap_module()
-        n = _SNAP["n_affine"]
-        _SNAP["n_affine"] += 1
-        B.seed_snapshot(
-            f"00-affine-{_SNAP['tag']}-{n:02d}",
-            data,
-            f_synth,
-            rv,
-            tv,
-            pts,
-            pd,
-            extra_tool_options={
-                "synthetic_weak_perspective": "true",
-                "factorization_scales": ",".join(
-                    f"{s:.6g}" for s in np.asarray(scale)[used]
-                ),
-                "synthetic_focal_px": f"{f_synth:.6g}",
-                "affine_depth_span": f"{span:.6g}",
-                "reflection_hypothesis": str(int(hyp)),
-                "seed_window": ",".join(str(int(j)) for j in idx_full),
-            },
-        )
-    except Exception as exc:
-        print(f"  [seed-snapshot 00-affine FAILED: {type(exc).__name__}: {exc}]")
 
 
 # ── Two-view decomposition and pose primitives ───────────────────────────────
@@ -2970,7 +2764,7 @@ def window_seed_adjust(f, obs_c, obs_i, u, rvec, tvec, pts, posed):
     return (float(out["inlier_count"] / n_rows) if n_rows else 0.0, *out["state"])
 
 
-def grow_to_cap(seed, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank, snap=None):
+def grow_to_cap(seed, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
     """Seed perspective solves and P3P-grow each to ``cap`` images.
 
     Both reflection hypotheses of the metric upgrade fit a near-affine seed
@@ -2988,12 +2782,7 @@ def grow_to_cap(seed, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank, snap=None):
         if wd is None:
             continue
         hyps, used, (sel, il, cl_ids, c2) = wd
-        for hyp, (rot0, scale, t_aff, pts_m) in enumerate(hyps):
-            # Checkpoint 0: the factorization itself, before any perspective
-            # init at the probe focal (``snap`` is the caller's index-frame-aware
-            # hook; None outside a snapshot run).
-            if snap is not None:
-                snap(imgs, used, rot0, scale, t_aff, pts_m, (sel, il, cl_ids, c2), hyp)
+        for rot0, scale, t_aff in hyps:
             rot_can, trans0 = perspective_init(rot0, scale, t_aff, used, f0)
             pts_w = triangulate(c2, il, u[sel], rot_can, trans0, used, len(cl_ids), f0)
             ok = ~np.isnan(pts_w[:, 0])[c2] & used[il]
@@ -3299,104 +3088,6 @@ def localize_anchors(names, sub, rvec, tvec, f0, pts_a, tr_a, tr_img, tr_feat):
     )
 
 
-# ── Evaluation ───────────────────────────────────────────────────────────────
-
-
-def compare_to_reference(names, rvec, tvec, f_est, mask):
-    """Camera errors vs the first non-bootstrap solve in the workspace.
-
-    A posed SUBSET can have nearly-degenerate camera centers (a short arc of
-    a long orbit), which leaves the center-based similarity alignment a free
-    rotation about the arc — so the gauge rotation for the ROTATION errors
-    is fitted from the camera rotations (well-conditioned always), and the
-    center errors use the free similarity (its own best case).
-    """
-    names = [n for j, n in enumerate(names) if mask[j]]
-    rvec, tvec = rvec[mask], tvec[mask]
-    ref_files = (
-        [REF]
-        if REF is not None
-        else sorted(
-            p
-            for p in WS.glob("sfmr/*.sfmr")
-            if "bootstrap" not in p.name and "fast-pinhole" not in p.name
-        )
-    )
-    if not ref_files:
-        print("no reference solve found; skipping comparison")
-        return
-    from sfmtool.reconstruction import SfmrReconstruction
-    from sfmtool.analysis import estimate_alignment
-
-    # A workspace can hold reconstructions this build cannot read (e.g. a
-    # beta-model file from before a parameterization change); skip those
-    # rather than dying before the seed is written.
-    ref = None
-    for ref_file in ref_files:
-        try:
-            ref = SfmrReconstruction.load(ref_file)
-            break
-        except OSError as e:
-            print(f"reference {ref_file.name} unreadable ({e}); trying next")
-    if ref is None:
-        print("no readable reference solve found; skipping comparison")
-        return
-    ref_names = list(ref.image_names)
-    common = [n for n in names if n in ref_names]
-    if len(common) < 3:
-        print(f"only {len(common)} common images with {ref_file.name}; skipping")
-        return
-
-    def centers_rots(qs, ts, order):
-        rs = Rotation.from_quat(np.asarray(qs)[order][:, [1, 2, 3, 0]]).as_matrix()
-        return -np.einsum("nij,ni->nj", rs, np.asarray(ts)[order]), rs
-
-    ei = np.array([names.index(n) for n in common])
-    ri = np.array([ref_names.index(n) for n in common])
-    c_est, r_est = centers_rots(quaternions_wxyz(rvec), tvec, ei)
-    c_ref, r_ref = centers_rots(ref.quaternions_wxyz, ref.translations, ri)
-
-    # Gauge rotation from the rotations: argmin_g sum ||R_est_i g - R_ref_i||.
-    u_svd, _s, vt = np.linalg.svd(np.einsum("nji,njk->ik", r_est, r_ref))
-    if np.linalg.det(u_svd @ vt) < 0:
-        u_svd[:, 2] *= -1.0
-    g = u_svd @ vt
-    rot_err = Rotation.from_matrix(
-        np.einsum("nij,nkj->nik", r_ref, np.einsum("nij,jk->nik", r_est, g))
-    ).magnitude() * (180 / np.pi)
-
-    tf = estimate_alignment(
-        np.ascontiguousarray(c_est, dtype=np.float64),
-        np.ascontiguousarray(c_ref, dtype=np.float64),
-    )
-    c_fit = tf.apply_to_points(np.ascontiguousarray(c_est, dtype=np.float64))
-    diam = np.max(np.linalg.norm(c_ref[:, None, :] - c_ref[None, :, :], axis=2))
-    cen_err = np.linalg.norm(c_fit - c_ref, axis=1) / diam
-    c_all, _ = centers_rots(
-        ref.quaternions_wxyz, ref.translations, np.arange(len(ref_names))
-    )
-    diam_all = np.max(np.linalg.norm(c_all[:, None, :] - c_all[None, :, :], axis=2))
-    f_ref = ref.cameras[0].focal_lengths[0]
-    print(
-        f"vs reference {ref_files[0].name} ({len(common)} common images; "
-        f"subset spans {100 * diam / diam_all:.0f}% of the reference rig):"
-    )
-    print(
-        f"  camera rotation err: mean {rot_err.mean():.2f}, "
-        f"median {np.median(rot_err):.2f}, max {rot_err.max():.2f} deg"
-    )
-    print(
-        f"  camera center err:   mean {100 * cen_err.mean():.2f}%, "
-        f"median {100 * np.median(cen_err):.2f}%, "
-        f"max {100 * cen_err.max():.2f}% of subset diameter"
-    )
-    print(
-        f"  focal: fast {f_est:.1f} px vs reference {f_ref:.1f} px "
-        f"({ref.cameras[0].to_dict()['model']}) — "
-        f"{100 * (f_est / f_ref - 1):+.1f}%"
-    )
-
-
 # ── Seed hypothesis loop ─────────────────────────────────────────────────────
 #
 # The seed stage develops a SET of structure hypotheses and commits every one
@@ -3639,13 +3330,7 @@ def complement_selection(handle, survivors):
         min_span=_LOAD_CTX["min_span"],
         restrict_cluster_ids=[int(c) for c in survivors],
     )
-    return nxt, repackage_selection(
-        nxt,
-        _LOAD_CTX["names"],
-        _LOAD_CTX["dims"],
-        want_warp=_LOAD_CTX["want_warp"],
-        refine_radius=_LOAD_CTX["refine_radius"],
-    )
+    return nxt, repackage_selection(nxt, _LOAD_CTX["names"], _LOAD_CTX["dims"])
 
 
 def release_path(rung, idx):
@@ -3661,9 +3346,7 @@ def write_finite_release(idx, res, data, out):
 
     Every committed hypothesis, the winner included, so the alternatives the
     loop developed stay inspectable after every run.  Release-grade is poses
-    and points: no consensus bitmaps and no patch frames, which is also what
-    keeps it cheap (the surfel-frame solve is what makes the writer expensive,
-    and it opens every posed image's `.sift` affine array).  Instrumentation
+    and points: no consensus bitmaps and no patch frames.  Instrumentation
     must never kill the run it instruments, so a failure is a one-line warning.
 
     The artifact is written under the CAPTURE'S OWN camera model, which is what
@@ -3758,7 +3441,6 @@ def write_finite_body(B, idx, res, data, out):
             "qualified": str(qualifies(res)),
         },
         path=out,
-        release_grade=True,
     )
 
 
@@ -3794,7 +3476,6 @@ def write_rotation_release(
                 "qualified": "False",
             },
             quiet=True,
-            release_grade=True,
         )
         xyzw = np.asarray(recon.positions_xyzw, dtype=np.float64).copy()
         norm = np.linalg.norm(xyzw[:, :3], axis=1, keepdims=True)
@@ -3848,7 +3529,6 @@ def write_relaxed_release(idx, res, tool_options, out):
             return_alive=True,
             tool_options=tool_options,
             quiet=True,
-            release_grade=True,
             operation="seed-relaxed",
         )
         inf = np.asarray(res["at_inf"], dtype=bool)[alive]
@@ -3990,7 +3670,7 @@ def commit_hypothesis(rung, idx, res, write, model="finite", f_source=None, extr
     return release
 
 
-# ── The candidate-evaluation battery (SFMTOOL_SEED_EVAL) ────────────────────
+# ── The candidate-evaluation battery ────────────────────────────────────────
 #
 # THE SET IS THE PRODUCT, and a set without evidence about its members is a
 # list.  When the loop has committed everything it is going to commit, every
@@ -4002,15 +3682,7 @@ def commit_hypothesis(rung, idx, res, write, model="finite", f_source=None, extr
 # and its own fixed seeds.  It NEVER perturbs the run: it draws from no RNG the
 # reconstruction path consumes, mutates nothing it is handed, and writes only
 # manifest and evolution fields, so a released `.sfmr` is byte-identical
-# whether it ran or not.  `SFMTOOL_SEED_EVAL=0` switches the whole thing off.
-
-
-def seed_eval_on():
-    """Whether the candidate-evaluation battery runs this session.
-
-    Read here rather than imported so the loader can ask the question before
-    anything has imported the battery."""
-    return (os.environ.get("SFMTOOL_SEED_EVAL", "1") or "1").strip() != "0"
+# whether it ran or not.
 
 
 def relax_on():
@@ -4514,12 +4186,6 @@ def attach_evaluation(rung, hyps, data_full, f_vote):
     same block, so the corpus and the product carry one story.  Instrumentation
     never kills the run it instruments: a failure is a one-line warning and an
     ``error`` field."""
-    import seed_candidate_eval as EV
-
-    if not EV.eval_on():
-        for h in rung.hypotheses:
-            h["evaluation"] = EV.disabled_block()
-        return
     t0 = elapsed()
     pair_obs = eval_pair_obs(rung, data_full)
     peers = peer_records(hyps)
@@ -4780,20 +4446,19 @@ def rotation_only_hypothesis(
     # and the battery needs the same arrays this fit produced.  Held on the
     # rung, never written: `commit_hypothesis` builds the manifest entry from
     # named fields, so nothing here reaches the product.  The RELAXATION rung
-    # reads the same arrays, so the layer is held whenever either wants it.
-    if seed_eval_on() or relax_on():
-        rung.far_layers.append(
-            {
-                "idx": int(idx),
-                "data": data,
-                "f": float(f_rot),
-                "rvec": rvec,
-                "tvec": tvec,
-                "posed": posed,
-                "dirs": dirs,
-                "keep": keep,
-            }
-        )
+    # reads the same arrays.
+    rung.far_layers.append(
+        {
+            "idx": int(idx),
+            "data": data,
+            "f": float(f_rot),
+            "rvec": rvec,
+            "tvec": tvec,
+            "posed": posed,
+            "dirs": dirs,
+            "keep": keep,
+        }
+    )
     res["release_file"] = commit_hypothesis(
         rung,
         idx,
@@ -5029,9 +4694,9 @@ def capture_context():
         # needs the capture's whole pair graph rather than the coarse cut the
         # solve explores: a held-out image and a member image share a few tens
         # of top-N clusters and hundreds of full-admission ones, and an
-        # epipolar estimate on the former is not an estimate.  Held under the
-        # battery's own switch and released the moment it has read them.
-        rung.eval_obs = rung.vote_obs if seed_eval_on() else ()
+        # epipolar estimate on the former is not an estimate.  Released the
+        # moment the battery has read them.
+        rung.eval_obs = rung.vote_obs
         rung.vote_obs = ()
     if vote is not None:
         f_vote, n_votes = vote
@@ -5500,18 +5165,12 @@ def main():
         0,
     )
     n_qual = sum(1 for h in hyps if qualifies(h))
-    res = hyps[win]
     if len(hyps) > 1:
         print(
             f"rank: {len(hyps)} hypotheses committed, {n_qual} qualified; "
             f"hypothesis {win} ships first"
             + ("" if n_qual else " (no qualifier; the first hypothesis ships)")
         )
-    # The reference comparison, when a reference solve exists, is read against
-    # the first-ranked candidate's own release.
-    compare_to_reference(
-        res["names"], res["rvec"], res["tvec"], res["f_report"], res["posed"]
-    )
     # THE PRODUCT.  Everything above this line is the exploration: the focal
     # vote, the probe/widen/verify/release passes, the hypothesis loop, the
     # far-field layers, the relaxation and the rank.  The stage ends here BY
@@ -5561,15 +5220,15 @@ def run_pipeline(
     and the working set it was measured on) for ``main`` to commit.
 
     ``hyp`` is the hypothesis index the pass belongs to; it only tags the
-    snapshots, so hypothesis 0's checkpoints keep the names they always had.
+    stage-1 census lines, so hypothesis 0's checkpoints keep the names they
+    always had.
     ``required`` is the exploration's contract: the first hypothesis MUST
     produce a reconstruction (a capture whose full admission cannot seed has no
     seed stage), while a complement that explores nothing simply returns None
     and ends the loop.
     """
-    _SNAP["tag"] = "nosel" + (f"-h{hyp}" if hyp else "")
-    _SNAP["n_affine"] = 0
-    _SNAP["n_attempt"] = 0
+    _CENSUS["tag"] = "nosel" + (f"-h{hyp}" if hyp else "")
+    _CENSUS["n_attempt"] = 0
     # The pass index, bound here because ``hyp`` is rebound by a loop inside
     # ``attempt`` and the evolution records are stated per pass.
     pass_idx = int(hyp)
@@ -5661,41 +5320,14 @@ def run_pipeline(
             # committed hypothesis records where its geometry came from.
             cur["seed"] = seed
 
-        def snap_affine(imgs, used, rot, scale, t_aff, pts_m, span2, hyp):
-            # Bind the working set's index frames (`keep` maps working image
-            # index -> data image index; `o_u` holds the working observations).
-            snapshot_affine(
-                cur["data"],
-                keep,
-                cur["wk"][2],
-                cur["n_cl"],
-                imgs,
-                used,
-                rot,
-                scale,
-                t_aff,
-                pts_m,
-                span2,
-                hyp,
-            )
-
         def finish(cand, near_static=False):
             _, par, rvec, tvec, pts, posed, med_inl = cand
             # The current try's set (the attempt's own, or a group-local one).
             o_c, o_i, o_u, o_f, nms, rank = cur["wk"]
             n_cl_w, data_w = cur["n_cl"], cur["data"]
-            att_n = _SNAP["n_attempt"]
-            _SNAP["n_attempt"] += 1
-            seed_snap(
-                f"01-probe-{_SNAP['tag']}-{att_n:02d}",
-                data_w,
-                keep,
-                f_probe,
-                rvec,
-                tvec,
-                pts,
-                posed,
-            )
+            att_n = _CENSUS["n_attempt"]
+            _CENSUS["n_attempt"] += 1
+            stage1_census(f"01-probe-{_CENSUS['tag']}-{att_n:02d}", data_w, keep, posed)
             print(f"probe done (parallax {par:.2f} deg) [{elapsed():.1f}s]; widening")
             rvec, tvec, pts, posed, _accepted = widen(
                 rvec,
@@ -5726,16 +5358,7 @@ def run_pipeline(
                 widen_gate=0.35 * med_inl,
                 probe_med_inl=med_inl,
             )
-            seed_snap(
-                f"02-widen-{_SNAP['tag']}-{att_n:02d}",
-                data_w,
-                keep,
-                f_probe,
-                rvec,
-                tvec,
-                pts,
-                posed,
-            )
+            stage1_census(f"02-widen-{_CENSUS['tag']}-{att_n:02d}", data_w, keep, posed)
             # PHOTOMETRIC VERIFY.  The anchors are localized in every posed
             # view and a frame that keeps too little support is un-posed: an
             # image the geometric gates admitted on depth-noisy structure is
@@ -5796,15 +5419,8 @@ def run_pipeline(
                     wk=cur["wk"],
                     verify_floor=float(floor),
                 )
-            seed_snap(
-                f"03-verify-{_SNAP['tag']}-{att_n:02d}",
-                data_w,
-                keep,
-                f_probe,
-                rvec,
-                tvec,
-                pts,
-                posed,
+            stage1_census(
+                f"03-verify-{_CENSUS['tag']}-{att_n:02d}", data_w, keep, posed
             )
             pi = np.nonzero(posed)[0]
             # The outcome's median reprojection residual at the probe focal,
@@ -6051,8 +5667,7 @@ def run_pipeline(
                 f"[{elapsed():.1f}s]"
             )
             cur["nbr_key"] = nbr_key
-            if not snapshots_on():
-                rung.workset_memo[(nbr_key, keep_key)] = (w, d["n_cl"], d)
+            rung.workset_memo[(nbr_key, keep_key)] = (w, d["n_cl"], d)
             use_workset(w, d["n_cl"], d, seed=keep[imgs])
             return w
 
@@ -6091,11 +5706,10 @@ def run_pipeline(
                 # A probe is memoizable exactly when its working set has an
                 # identity in the key: the re-admission ran (so the arrays are a
                 # function of the neighbourhood and `keep` rather than of the
-                # pass's own admission, which the complement changes under it),
-                # and no snapshot hook is watching the run it would skip.
+                # pass's own admission, which the complement changes under it).
                 p_key = (
                     None
-                    if (cur["nbr_key"] is None or snapshots_on())
+                    if cur["nbr_key"] is None
                     else (gk, cur["nbr_key"], keep_key, float(f_probe))
                 )
                 memo = None if p_key is None else rung.probe_memo.get(p_key)
@@ -6148,7 +5762,6 @@ def run_pipeline(
                         n_cl,
                         cap,
                         rank,
-                        snap=snap_affine if snapshots_on() else None,
                     )
                 if memo is None:
                     cand = None
@@ -6978,18 +6591,8 @@ def run_pipeline(
                     k: v for k, v in _jsonable(scores).items() if k != "camera"
                 },
             )
-        # Checkpoint 4: this pass's released estimate.  Both passes snapshot (main
-        # arbitrates between them), so the rejected alternative stays inspectable.
-        seed_snap(
-            f"04-release-{_SNAP['tag']}",
-            chosen["data"],
-            keep_w,
-            f,
-            rvec,
-            tvec,
-            pts,
-            posed,
-        )
+        # Checkpoint 4: this pass's released estimate.
+        stage1_census(f"04-release-{_CENSUS['tag']}", chosen["data"], keep_w, posed)
 
         # Structure for the COVERAGE CLAIM (the hypothesis loop's, see
         # `specs/core/geometry/seed-hypothesis-loop.md`): every cluster the posed set sees in
