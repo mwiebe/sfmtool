@@ -1,24 +1,23 @@
 # Copyright The SfM Tool Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Prototype: a covisibility cover of the capture, relaxed and merged into the
-pick (``SFMTOOL_RELAX_COVER=1``; off by default).
+"""Prototype: relaxed members grown outward from the pick and adjusted
+jointly with it (``SFMTOOL_RELAX_COVER=1``; off by default).
 
-The seed's far layers today are one per finite sibling, each over that
-sibling's whole working set, and the relaxed members built from them are
-read on their own.  This prototype instead:
-
-1. covers the capture's covisibility graph greedily with neighbourhoods of
-   ``COVER_SIZE`` images (:func:`covisibility_cover`), using only the graph:
-   no image order, no names;
-2. lets the driver fit a rotation-only member on each neighbourhood and relax
-   it, stopping before the fill-in;
-3. chains the relaxed members onto the pick (:func:`merge_members`): a member
-   joins when it shares at least ``MIN_SHARED`` images with what is merged so
-   far and agrees with it there, and its other images are carried over into
-   the merged frame;
-4. writes the merged poses with the pick's points and the accepted members'
-   finite points as one more release (:func:`write_merged`).
+1. :func:`frontier_neighbourhood` centres a neighbourhood of ``COVER_SIZE``
+   images on the image outside the merged set that is most covisible with
+   it, holding at least ``MIN_SHARED`` merged images so every member overlaps
+   by construction.  Only the covisibility graph is read: no image order, no
+   names.
+2. The driver fits a rotation-only member on it, relaxes it up to the
+   fill-in, and gates it (:func:`agreement`, :func:`passes`) against the
+   merged set on the images they share; a member that passes carries its
+   other images into the merged frame.
+3. :func:`joint_merge` builds one structure from the pick's tracks and the
+   accepted members' finite points, joined where they observe the same
+   feature, adjusts it once under the pick's camera, checks each member's
+   images against the adjustment, drops the members that fail and adjusts
+   again, and writes the result as a release.
 
 Everything here reads finished arrays and release files; nothing feeds back
 into the pick."""
@@ -37,65 +36,87 @@ COVER_SIZE = 16
 #: Shared clusters for two images to be linked: the edge the seed's coverage
 #: reach already uses (``capture_reach``, 8 shared clusters).
 EDGE_MIN_SHARED = 8
-#: Links a centre needs.  A neighbourhood of fewer than 3 images cannot be
-#: posed by the rotation fit (``far_field_fit`` needs 3 posed frames), so an
-#: image with fewer than 2 links is never a centre; an image no eligible
-#: neighbourhood reaches stays uncovered and the cover stops.
-MIN_LINKS = 2
 #: The agreement gate, as the relaxation study measured it: the median
 #: rotation disagreement over the shared images after the best-fit rotation,
 #: and the median centre disagreement after scale and translation, as a
 #: fraction of the merged reconstruction's extent over the shared images.
 GATE_ROT_DEG = 0.8
 GATE_CEN_FRAC = 0.073
-#: Shared posed images a member needs before it can be measured at all.
+#: Shared posed images a member needs before it can be measured at all, and
+#: the merged images every neighbourhood holds.
 MIN_SHARED = 3
+#: Growth stops once an accepted member adds fewer new images than this, or
+#: after this many neighbourhoods in a row fail the gate.
+MIN_NEW_IMAGES = 4
+MAX_FAILS_IN_A_ROW = 3
+#: The joint check of a member's own images after the adjustment: the median
+#: over its images of the 2 px inlier fraction, and the median pose movement
+#: from the gated start (rotation, and centre as a fraction of the merged
+#: extent).  The movement bars sit above the chain drift the adjustment is
+#: there to remove (up to 1.7 deg on KerryPark360 in the first iteration).
+CHECK_MIN_INLIER = 0.5
+CHECK_MAX_ROT_DEG = 2.5
+CHECK_MAX_CEN_FRAC = 0.05
+INLIER_PX = 2.0
+ADJUST_SCHEDULE = [(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)]
 
 
 def cover_on():
-    """Whether the covisibility cover runs this session (``SFMTOOL_RELAX_COVER``)."""
+    """Whether the cover runs this session (``SFMTOOL_RELAX_COVER``)."""
     return (os.environ.get("SFMTOOL_RELAX_COVER", "0") or "0").strip() not in ("", "0")
 
 
-def covisibility_cover(counts, size=COVER_SIZE):
-    """Greedy cover of the images by covisibility neighbourhoods.
+def max_neighbourhoods(n_images):
+    """The cap on neighbourhoods tried: three covers' worth of the capture."""
+    return max(3, -(-3 * n_images // COVER_SIZE))
 
-    ``counts`` is the (N, N) shared-cluster matrix.  An image's neighbourhood
-    is itself plus its ``size - 1`` most covisible linked images.  Each step
-    takes the eligible centre whose neighbourhood holds the most images not
-    yet covered; ties go to the larger summed covisibility between the centre
-    and its neighbourhood, and only then to the lower image index, which is a
-    deterministic last resort that carries no meaning (the graph is the only
-    input, so the index is just a name for a vertex).  Neighbourhoods may
-    overlap; the overlaps are the graph's own.
 
-    Returns ``(groups, uncovered)``: each group an int64 array, centre first,
-    and the images no group reaches."""
+def links(counts):
+    """The covisibility weights of linked pairs, zero elsewhere."""
     w = np.where(np.asarray(counts) >= EDGE_MIN_SHARED, np.asarray(counts, np.int64), 0)
     np.fill_diagonal(w, 0)
-    n = len(w)
-    nbhd, weight = [], np.zeros(n, np.int64)
-    for i in range(n):
-        linked = np.nonzero(w[i])[0]
-        top = linked[np.argsort(-w[i, linked], kind="stable")[: size - 1]]
-        nbhd.append(np.concatenate([[i], top]).astype(np.int64))
-        weight[i] = w[i, top].sum()
-    eligible = (w > 0).sum(1) >= MIN_LINKS
-    covered = np.zeros(n, bool)
-    groups = []
-    while not covered.all():
-        gain = np.array(
-            [(~covered[g]).sum() if eligible[i] else 0 for i, g in enumerate(nbhd)]
-        )
-        if gain.max() == 0:
-            break
-        best = np.lexsort((np.arange(n), -weight, -gain))[0]
-        groups.append(nbhd[best])
-        covered[nbhd[best]] = True
-    return groups, np.nonzero(~covered)[0]
+    return w
 
 
-# ── The merge ───────────────────────────────────────────────────────────────
+def frontier_neighbourhood(counts, merged, tried, size=COVER_SIZE):
+    """The next neighbourhood to grow into, or None.
+
+    ``counts`` is the shared-cluster matrix, ``merged`` the images posed in
+    the merged set and ``tried`` the images no longer eligible as centres.  A
+    centre is an image outside the merged set that is linked (``links``) to
+    the merged set and shares clusters with at least ``MIN_SHARED`` merged
+    images; the one with the largest summed link weight to the merged set is
+    taken, and the lower image index breaks an exact tie, as a deterministic
+    last resort that carries no meaning.  The neighbourhood is the centre
+    plus its most covisible images, linked ones first, with at least
+    ``MIN_SHARED`` merged images among them: where the links hold fewer, the
+    merged images that share the most clusters with the centre complete it.
+
+    Returns ``(centre, images)``, the centre first."""
+    counts = np.asarray(counts, np.int64)
+    w = links(counts)
+    ok = (
+        ~merged
+        & (w[:, merged].sum(1) > 0)
+        & ((counts[:, merged] > 0).sum(1) >= MIN_SHARED)
+    )
+    ok[list(tried)] = False
+    if not ok.any():
+        return None
+    cand = np.nonzero(ok)[0]
+    c = int(cand[np.lexsort((cand, -w[cand][:, merged].sum(1)))[0]])
+    row = counts[c].copy()
+    row[c] = 0
+    near = np.nonzero(row)[0]
+    # Linked images first, each tier by shared clusters.
+    order = near[np.lexsort((-row[near], w[c, near] == 0))]
+    in_m, out_m = order[merged[order]], order[~merged[order] & (w[c, order] > 0)]
+    k_m = max(MIN_SHARED, int((merged[order] & (w[c, order] > 0))[: size - 1].sum()))
+    group = np.concatenate([[c], in_m[:k_m], out_m[: size - 1 - k_m]])
+    return c, group.astype(np.int64)
+
+
+# ── The gate ────────────────────────────────────────────────────────────────
 
 
 def poses(rec):
@@ -114,6 +135,12 @@ def _diam(c):
     )
 
 
+def _angle_deg(Ra, Rb):
+    return np.degrees(
+        Rotation.from_matrix(np.einsum("nij,nkj->nik", Ra, Rb)).magnitude()
+    )
+
+
 def agreement(R_ref, C_ref, R_mem, C_mem):
     """How a member agrees with a reference over the images they share.
 
@@ -126,7 +153,7 @@ def agreement(R_ref, C_ref, R_mem, C_mem):
     if np.linalg.det(u @ vt) < 0:
         u[:, 2] *= -1
     g = u @ vt
-    rot = Rotation.from_matrix(np.einsum("nij,nkj->nik", R_ref, R_mem @ g)).magnitude()
+    rot = _angle_deg(R_ref, R_mem @ g)
     Q = g.T
     a = C_mem @ Q.T
     am, cm = a.mean(0), C_ref.mean(0)
@@ -137,8 +164,8 @@ def agreement(R_ref, C_ref, R_mem, C_mem):
         "Q": Q,
         "s": s,
         "t": t,
-        "rot_med_deg": float(np.degrees(np.median(rot))),
-        "rot_max_deg": float(np.degrees(rot.max())),
+        "rot_med_deg": float(np.median(rot)),
+        "rot_max_deg": float(rot.max()),
         "cen_med_frac": float(np.median(cen)),
         "cen_max_frac": float(cen.max()),
     }
@@ -152,139 +179,288 @@ def passes(a):
     )
 
 
-def merge_members(pick, members):
-    """Chain relaxed members onto the pick.
-
-    ``pick`` is ``(names, C, R)``; ``members`` maps a member index to the
-    same.  Each round measures every remaining member against the merged set
-    on the images they share, accepts the best-agreeing one that passes (the
-    least of the larger of its two disagreements as a fraction of its bar),
-    and carries its other images over.  Stops when no remaining member passes.
-
-    Returns ``(names, C, R, accepted, rejected)``; ``accepted`` is the list of
-    ``(idx, record)`` in acceptance order, each record holding the transform
-    and the disagreements, ``rejected`` the last measurement of every member
-    left out (``None`` where it never shared enough images)."""
-    names, C, R = list(pick[0]), np.asarray(pick[1]), np.asarray(pick[2])
+def gate(names, C, R, member):
+    """The member's agreement with the merged set ``(names, C, R)``, or None
+    when they share fewer than ``MIN_SHARED`` images."""
     at = {n: k for k, n in enumerate(names)}
-    left = dict(members)
-    accepted, last = [], {}
-    while left:
-        best = None
-        for idx, (mn, mC, mR) in left.items():
-            sh = [k for k, n in enumerate(mn) if n in at]
-            last[idx] = None
-            if len(sh) < MIN_SHARED:
+    mn, mC, mR = member
+    sh = [k for k, n in enumerate(mn) if n in at]
+    if len(sh) < MIN_SHARED:
+        return None
+    ref = [at[mn[k]] for k in sh]
+    a = agreement(R[ref], C[ref], mR[sh], mC[sh])
+    a.update(n_shared=len(sh), n_images=len(mn), n_added=len(mn) - len(sh))
+    return a
+
+
+def carry_over(names, C, R, member, a):
+    """The merged set with the member's other images added through ``a``."""
+    at = set(names)
+    mn, mC, mR = member
+    new = [k for k, n in enumerate(mn) if n not in at]
+    return (
+        names + [mn[k] for k in new],
+        np.concatenate([C, a["s"] * mC[new] @ a["Q"].T + a["t"]]),
+        np.concatenate([R, mR[new] @ a["Q"].T]),
+    )
+
+
+# ── The joint adjustment ────────────────────────────────────────────────────
+
+
+def joint_tracks(sources, names):
+    """One structure from several releases' finite points.
+
+    ``sources`` is a list of ``(release dict, (Q, s, t) or None)``, the pick
+    first; a point is joined with every point of any source that observes one
+    of the same ``(image, feature)`` pairs, and starts at the position of the
+    earliest source that holds it.  A joined point keeps one observation per
+    image, the earliest.  Observations in images outside ``names`` are left
+    out, and so is a point left with fewer than two.
+
+    Returns ``(points, colors, obs)`` with ``obs`` the per-observation arrays
+    ``point``, ``image``, ``feature`` and ``uv``, sorted by point."""
+    at = {n: k for k, n in enumerate(names)}
+    parent, pos, col, rows = [], [], [], []
+    owner = {}
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for d, tf in sources:
+        img_of = np.array([at.get(n, -1) for n in d["image_names"]])[d["image_indexes"]]
+        feat, uv = np.asarray(d["feature_indexes"]), np.asarray(d["keypoints_xy"])
+        pidx = np.asarray(d["point_indexes"])
+        xyzw = np.asarray(d["positions_xyzw"])
+        order = np.argsort(pidx, kind="stable")
+        starts = np.concatenate(
+            [[0], np.cumsum(d["observation_counts"], dtype=np.int64)]
+        )
+        for p in np.nonzero(xyzw[:, 3] != 0)[0]:
+            r = order[starts[p] : starts[p + 1]]
+            r = r[img_of[r] >= 0]
+            if len(r) < 2:
                 continue
-            ref = [at[mn[k]] for k in sh]
-            a = agreement(R[ref], C[ref], mR[sh], mC[sh])
-            a.update(n_shared=len(sh), n_images=len(mn))
-            last[idx] = a
-            score = max(
-                a["rot_med_deg"] / GATE_ROT_DEG, a["cen_med_frac"] / GATE_CEN_FRAC
-            )
-            if passes(a) and (best is None or score < best[0]):
-                best = (score, idx, a)
-        if best is None:
-            break
-        _, idx, a = best
-        mn, mC, mR = left.pop(idx)
-        new = [k for k, n in enumerate(mn) if n not in at]
-        for k in new:
-            at[mn[k]] = len(names)
-            names.append(mn[k])
-        C = np.concatenate([C, a["s"] * mC[new] @ a["Q"].T + a["t"]])
-        R = np.concatenate([R, mR[new] @ a["Q"].T])
-        a["n_added"] = len(new)
-        accepted.append((idx, a))
-    return names, C, R, accepted, {i: last.get(i) for i in left}
+            x = xyzw[p, :3] / xyzw[p, 3]
+            if tf is not None:
+                x = tf["s"] * tf["Q"] @ x + tf["t"]
+            g = len(parent)
+            parent.append(g)
+            pos.append(x)
+            col.append(np.asarray(d["colors_rgb"])[p])
+            for j in r:
+                key = (int(img_of[j]), int(feat[j]))
+                rows.append((g, key[0], key[1], float(uv[j, 0]), float(uv[j, 1])))
+                o = owner.setdefault(key, g)
+                if o != g:
+                    a, b = find(o), find(g)
+                    parent[max(a, b)] = min(a, b)
+    root = np.array([find(g) for g, *_ in rows])
+    obs = np.array([r[1:3] for r in rows], np.int64)
+    uv = np.array([r[3:] for r in rows])
+    # One observation per (point, image), the earliest; then the points that
+    # keep two.
+    _, first = np.unique(np.stack([root, obs[:, 0]], 1), axis=0, return_index=True)
+    first = np.sort(first)
+    root, obs, uv = root[first], obs[first], uv[first]
+    keep_pt, n_obs = np.unique(root, return_counts=True)
+    keep_pt = keep_pt[n_obs >= 2]
+    m = np.isin(root, keep_pt)
+    remap = {int(g): k for k, g in enumerate(keep_pt)}
+    point = np.array([remap[int(g)] for g in root[m]], np.int64)
+    srt = np.argsort(point, kind="stable")
+    return (
+        np.asarray(pos)[keep_pt],
+        np.asarray(col)[keep_pt],
+        {
+            "point": point[srt],
+            "image": obs[m][srt, 0],
+            "feature": obs[m][srt, 1],
+            "uv": uv[m][srt],
+        },
+    )
 
 
-def write_merged(pick_path, member_paths, names, C, R, accepted, out, tool_options):
-    """Write the merged poses as a release.
+def adjust(cam, pts, obs, C, R):
+    """One adjustment of the whole merged set under ``cam`` with core's
+    adjustment step, every observation given and the camera held.
 
-    The pick's file is the template: its camera (every merged image is stamped
-    with it), its images and its points.  The added images come with the
-    hashes and thumbnails of the member file they came from; each accepted
-    member's finite points are carried over through its transform, except a
-    point that observes a feature some earlier point already observes.
-    Derived fields (normals, depth statistics, image readings) are dropped for
-    the writer to compute again."""
+    Returns ``(C, R, points, residual norms per observation)``."""
+    from sfmtool.geometry import bundle_adjust_point_subset
+
+    q = Rotation.from_matrix(R).as_quat()[:, [3, 0, 1, 2]]
+    out = bundle_adjust_point_subset(
+        cam,
+        np.ascontiguousarray(obs["point"], np.uint32),
+        np.ascontiguousarray(obs["image"], np.uint32),
+        np.ascontiguousarray(obs["uv"], np.float64),
+        np.ascontiguousarray(q),
+        np.ascontiguousarray(-np.einsum("nij,nj->ni", R, C)),
+        np.ascontiguousarray(pts, np.float64),
+        min_observations_per_image=0,
+        min_track_length=2,
+        images=np.ones(len(C), bool),
+        opt_f=False,
+        free_points_cross=False,
+        schedule=ADJUST_SCHEDULE,
+        max_iters=60,
+        min_track=2,
+        min_obs=12,
+        inlier_px=INLIER_PX,
+    )
+    q = np.asarray(out["quaternions_wxyz"])
+    Ra = Rotation.from_quat(q[:, [1, 2, 3, 0]]).as_matrix()
+    Ca = -np.einsum("nji,nj->ni", Ra, np.asarray(out["translations"]))
+    return Ca, Ra, np.asarray(out["points"]), np.asarray(out["residual_norms"])
+
+
+def check_members(owner, obs, res, C0, R0, Ca, Ra):
+    """Each member's own images against the adjustment.
+
+    ``owner`` names the member that brought each merged image (``-1`` for the
+    pick).  The adjusted poses are put back in the start frame by the
+    similarity that best maps the pick's images onto their start, and each
+    image's movement read there.  A member fails on the medians over its
+    images; an image of a member that passes fails on its own readings.
+    Returns ``({member: reading}, failing image positions)``."""
+    owner = np.asarray(owner)
+    pk = owner == -1
+    a = agreement(R0[pk], C0[pk], Ra[pk], Ca[pk])
+    Cb = a["s"] * Ca @ a["Q"].T + a["t"]
+    Rb = Ra @ a["Q"].T
+    rot = _angle_deg(Rb, R0)
+    cen = np.linalg.norm(Cb - C0, axis=1) / max(_diam(C0), 1e-12)
+    inl = np.array(
+        [
+            np.mean(res[obs["image"] == k] < INLIER_PX)
+            if (obs["image"] == k).any()
+            else 0.0
+            for k in range(len(C0))
+        ]
+    )
+    bad = ~pk & (
+        (inl < CHECK_MIN_INLIER)
+        | (rot > CHECK_MAX_ROT_DEG)
+        | (cen > CHECK_MAX_CEN_FRAC)
+    )
+    out = {}
+    for m in np.unique(owner[~pk]):
+        k = owner == m
+        r = {
+            "n_images": int(k.sum()),
+            "inlier_med": float(np.median(inl[k])),
+            "move_rot_med_deg": float(np.median(rot[k])),
+            "move_cen_med_frac": float(np.median(cen[k])),
+        }
+        r["ok"] = bool(
+            r["inlier_med"] >= CHECK_MIN_INLIER
+            and r["move_rot_med_deg"] <= CHECK_MAX_ROT_DEG
+            and r["move_cen_med_frac"] <= CHECK_MAX_CEN_FRAC
+        )
+        r["n_images_failing"] = int((bad & k).sum())
+        out[int(m)] = r
+    out["pick"] = {
+        "inlier_med": float(np.median(inl[pk])),
+        "move_rot_med_deg": float(np.median(rot[pk])),
+        "move_cen_med_frac": float(np.median(cen[pk])),
+    }
+    return out, np.nonzero(bad)[0]
+
+
+def joint_merge(
+    pick_path, member_paths, accepted, names, C, R, owner, out, tool_options
+):
+    """Adjust the merged set jointly, drop the members that fail the check
+    and the single images that fail it in the members that pass, adjust once
+    more, and write the result to ``out``.
+
+    ``accepted`` is ``[(member index, gate record)]`` in acceptance order,
+    ``member_paths`` their release files, ``(names, C, R)`` the gated merged
+    poses and ``owner`` the member each image came from (``-1``, the pick).
+    Returns the record of both adjustments."""
     from sfmtool.fileio import read_sfmr
     from sfmtool.reconstruction import SfmrReconstruction
 
-    d = read_sfmr(str(pick_path))
-    n0 = len(d["image_names"])
-    at = {n: k for k, n in enumerate(names)}
-    per_image = {
-        k: []
-        for k in ("feature_tool_hashes", "sift_content_hashes", "thumbnails_y_x_rgb")
-    }
-    pts = [np.asarray(d["positions_xyzw"])]
-    cols = [np.asarray(d["colors_rgb"])]
-    obs = {
-        k: [np.asarray(d[k])]
-        for k in ("image_indexes", "feature_indexes", "keypoints_xy")
-    }
-    counts = [np.asarray(d["observation_counts"])]
-    used = set(
-        zip(obs["image_indexes"][0].tolist(), obs["feature_indexes"][0].tolist())
-    )
-    n_pts = len(pts[0])
+    cam = SfmrReconstruction.load(str(pick_path)).cameras[0]
+    files = {-1: read_sfmr(str(pick_path))}
+    files.update({i: read_sfmr(str(member_paths[i])) for i, _ in accepted})
+    tfs = {-1: None, **{i: a for i, a in accepted}}
+    owner = np.asarray(owner)
+    record = {}
+    keep_m = [-1] + [i for i, _ in accepted]
+    keep = np.ones(len(names), bool)
+    for rnd in ("first", "second"):
+        k = keep & np.isin(owner, keep_m)
+        nm = [n for n, ok in zip(names, k) if ok]
+        C0, R0 = C[k], R[k]
+        pts, cols, obs = joint_tracks([(files[i], tfs[i]) for i in keep_m], nm)
+        Ca, Ra, pa, res = adjust(cam, pts, obs, C0, R0)
+        chk, bad = check_members(owner[k], obs, res, C0, R0, Ca, Ra)
+        record[rnd] = {
+            "n_images": len(nm),
+            "n_points": len(pts),
+            "n_obs": len(res),
+            "inlier_frac": float(np.mean(res < INLIER_PX)),
+            "members": {str(m): v for m, v in chk.items()},
+        }
+        drop = [m for m, v in chk.items() if m != "pick" and not v["ok"]]
+        bad = [int(j) for j in np.nonzero(k)[0][bad] if owner[j] not in drop]
+        if rnd == "second" or not (drop or bad):
+            break
+        record["dropped"] = drop
+        record["dropped_images"] = [names[j] for j in bad]
+        keep_m = [m for m in keep_m if m not in drop]
+        keep[bad] = False
+        # The second adjustment starts where the first ended.
+        C, R = C.copy(), R.copy()
+        C[k], R[k] = Ca, Ra
+    record["kept"] = [m for m in keep_m if m != -1]
+    _write(files, nm, Ca, Ra, pa, cols, obs, out, tool_options)
+    return record
+
+
+def _write(files, names, C, R, pts, cols, obs, out, tool_options):
+    """Write the adjusted merged set, the pick's release as the template."""
+    from sfmtool.reconstruction import SfmrReconstruction
+
+    d = dict(files[-1])
     src = {}
-    for idx, a in accepted:
-        m = read_sfmr(str(member_paths[idx]))
-        for k, nm in enumerate(m["image_names"]):
-            if at[nm] >= n0 and at[nm] not in src:
-                src[at[nm]] = (m, k)
-        img = np.array([at[nm] for nm in m["image_names"]])[m["image_indexes"]]
-        feat = np.asarray(m["feature_indexes"])
-        pidx = np.asarray(m["point_indexes"])
-        xyzw = np.asarray(m["positions_xyzw"])
-        order = np.argsort(pidx, kind="stable")
-        starts = np.concatenate(
-            [[0], np.cumsum(m["observation_counts"], dtype=np.int64)]
-        ).astype(np.int64)
-        for p in np.nonzero(xyzw[:, 3] != 0)[0]:
-            rows = order[starts[p] : starts[p + 1]]
-            keys = list(zip(img[rows].tolist(), feat[rows].tolist()))
-            if any(k in used for k in keys):
-                continue
-            used.update(keys)
-            x = xyzw[p, :3] / xyzw[p, 3]
-            pts.append(np.append(a["s"] * a["Q"] @ x + a["t"], 1.0)[None])
-            cols.append(np.asarray(m["colors_rgb"])[p][None])
-            obs["image_indexes"].append(img[rows])
-            obs["feature_indexes"].append(feat[rows])
-            obs["keypoints_xy"].append(np.asarray(m["keypoints_xy"])[rows])
-            counts.append(np.array([len(rows)]))
-            n_pts += 1
-    for k in range(n0, len(names)):
-        m, j = src[k]
-        for key in per_image:
-            per_image[key].append(m[key][j])
-    counts = np.concatenate(counts).astype(np.uint32)
+    for f in files.values():
+        for j, n in enumerate(f["image_names"]):
+            src.setdefault(n, (f, j))
+    placed = np.isfinite(pts[:, 0])
+    remap = np.cumsum(placed) - 1
+    m = placed[obs["point"]]
+    pidx = remap[obs["point"][m]]
+    n_pts = int(placed.sum())
+    counts = np.bincount(pidx, minlength=n_pts).astype(np.uint32)
     q = Rotation.from_matrix(R).as_quat()[:, [3, 0, 1, 2]]
     d.update(
         image_names=list(names),
         camera_indexes=np.zeros(len(names), np.uint32),
         quaternions_wxyz=np.ascontiguousarray(q),
         translations_xyz=np.ascontiguousarray(-np.einsum("nij,nj->ni", R, C)),
-        feature_tool_hashes=list(d["feature_tool_hashes"])
-        + per_image["feature_tool_hashes"],
-        sift_content_hashes=list(d["sift_content_hashes"])
-        + per_image["sift_content_hashes"],
-        thumbnails_y_x_rgb=np.concatenate(
-            [np.asarray(d["thumbnails_y_x_rgb"])]
-            + [np.asarray(t)[None] for t in per_image["thumbnails_y_x_rgb"]]
+        feature_tool_hashes=[
+            src[n][0]["feature_tool_hashes"][src[n][1]] for n in names
+        ],
+        sift_content_hashes=[
+            src[n][0]["sift_content_hashes"][src[n][1]] for n in names
+        ],
+        thumbnails_y_x_rgb=np.stack(
+            [np.asarray(src[n][0]["thumbnails_y_x_rgb"][src[n][1]]) for n in names]
         ).astype(np.uint8),
-        positions_xyzw=np.ascontiguousarray(np.concatenate(pts)),
-        colors_rgb=np.concatenate(cols).astype(np.uint8),
+        positions_xyzw=np.ascontiguousarray(
+            np.hstack([pts[placed], np.ones((n_pts, 1))])
+        ),
+        colors_rgb=np.asarray(cols)[placed].astype(np.uint8),
         reprojection_errors=np.zeros(n_pts, np.float32),
-        image_indexes=np.concatenate(obs["image_indexes"]).astype(np.uint32),
-        feature_indexes=np.concatenate(obs["feature_indexes"]).astype(np.uint32),
-        keypoints_xy=np.concatenate(obs["keypoints_xy"]).astype(np.float32),
-        point_indexes=np.repeat(np.arange(n_pts), counts).astype(np.uint32),
+        image_indexes=obs["image"][m].astype(np.uint32),
+        feature_indexes=obs["feature"][m].astype(np.uint32),
+        keypoints_xy=obs["uv"][m].astype(np.float32),
+        point_indexes=pidx.astype(np.uint32),
         observation_counts=counts,
     )
     for key in (
@@ -303,10 +479,9 @@ def write_merged(pick_path, member_paths, names, C, R, accepted, out, tool_optio
         image_count=len(names),
         point_count=n_pts,
         observation_count=int(counts.sum()),
-        infinity_point_count=int((d["positions_xyzw"][:, 3] == 0).sum()),
+        infinity_point_count=0,
     )
     meta["tool_options"] = {**meta.get("tool_options", {}), **tool_options}
     d["metadata"] = meta
     ws = d.pop("workspace_dir")
     SfmrReconstruction.from_data(ws, d).save(str(out))
-    return n_pts
