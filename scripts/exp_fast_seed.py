@@ -1538,7 +1538,7 @@ def rotation_core(o_c, o_i, o_u, nw, n_cl, f0):
         min_images=SCAN_CAP,
         max_images=min(nw, SCAN_CAP + 6),
     )
-    if res is None:
+    if res["outcome"] != "posed":
         return None
     posed_idx = np.asarray(res["image_indexes"], dtype=np.int64)
     if len(posed_idx) < 3:
