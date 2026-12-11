@@ -5049,102 +5049,136 @@ def capture_far_layer(rung, far_idx, data_full, f_rot, f_src):
 
 
 @timed("relax_cover")
-def cover_layers(rung, data_full, f_rot, f_src):
-    """The covisibility cover's members (``seed_cover``): one rotation-only
-    layer per neighbourhood, fit on that neighbourhood's group-local
-    re-admission, each relaxed up to the fill-in.
+def grow_cover(rung, data_full, hyps, f_rot, f_src):
+    """Relaxed members grown outward from the pick (``seed_cover``).
 
-    The cover is taken on the PRE-cut selection's covisibility, not the coarse
-    admission's: the coarse cut is a budget for the solve, and on a capture of
-    hundreds of images it leaves a few tens of observations per image, too few
-    for "the most covisible images" to mean much.
+    Each step takes the frontier neighbourhood of the merged set on the
+    covisibility of the PRE-cut selection (the coarse cut is a budget for the
+    solve, and on a capture of hundreds of images it leaves a few tens of
+    observations per image), fits a rotation-only layer on its group-local
+    re-admission, relaxes it up to the fill-in and gates it against the merged
+    set.  A member that passes carries its other images over.  Growth stops
+    when no frontier is left, after ``MAX_FAILS_IN_A_ROW`` gate failures in a
+    row, when an accepted member adds fewer than ``MIN_NEW_IMAGES`` images, or
+    at ``max_neighbourhoods``.
 
-    The members are taken back off the rung's layer lists once relaxed, so the
-    evaluation battery measures exactly the set it measures without the cover
-    and its capture floors do not move.  Returns ``{relaxed idx: rotation-only
-    idx}``."""
+    The members are taken back off the rung's layer lists, so the evaluation
+    battery measures exactly the set it measures without the cover.  Returns
+    the growth state ``merge_cover`` reads."""
     import dataclasses as _dc
 
     import seed_relax
     from sfmtool.matching import ClusterCovisibility
+    from sfmtool.reconstruction import SfmrReconstruction
 
+    win = next((k for k, h in enumerate(hyps) if qualifies(h)), 0)
+    by_idx = {int(h["idx"]): h for h in rung.hypotheses}
+    if not by_idx[win].get("release_file"):
+        print("cover: the pick has no release; nothing grown")
+        return None
+    pick_path = rung.stage / by_idx[win]["release_file"]
     counts = np.asarray(ClusterCovisibility.from_matches(rung.handle).counts)
-    assert len(counts) == data_full["n_img"], "cover graph and image table differ"
-    groups, uncovered = seed_cover.covisibility_cover(counts)
-    print(
-        f"\n=== covisibility cover: {len(groups)} neighbourhoods "
-        f"(sizes {[len(g) for g in groups]}), {len(uncovered)} images uncovered "
-        f"[{elapsed():.1f}s] ==="
-    )
+    n_img = len(counts)
+    assert n_img == data_full["n_img"], "cover graph and image table differ"
+    at = {str(n).replace("\\", "/"): k for k, n in enumerate(rung.names)}
+    names, C, R = seed_cover.poses(SfmrReconstruction.load(str(pick_path)))
+    owner = [-1] * len(names)
+    opts = _dc.replace(seed_relax.options(), stop_before_fill=True)
     n_far, n_rel = len(rung.far_layers), len(rung.relaxed_layers)
-    for k, g in enumerate(groups):
+    cap = seed_cover.max_neighbourhoods(n_img)
+    tried, attempts, accepted, files = set(), [], [], {}
+    fails, why = 0, f"cap of {cap} neighbourhoods"
+    for _ in range(cap):
+        merged = np.zeros(n_img, bool)
+        merged[[at[n] for n in names if n in at]] = True
+        nb = seed_cover.frontier_neighbourhood(counts, merged, tried)
+        if nb is None:
+            why = "no frontier image left"
+            break
+        centre, g = nb
+        tried.add(centre)
+        print(
+            f"\n=== cover: neighbourhood {len(attempts)} at image {centre}, "
+            f"{len(g)} images, {int(merged[g].sum())} merged ==="
+        )
         idx = len(rung.hypotheses)
         d = rung.local_admission(g) or data_full
-        built = rotation_only_hypothesis(
+        att = {"centre": int(centre), "images": [int(i) for i in g], "layer": None}
+        attempts.append(att)
+        if rotation_only_hypothesis(
             rung, idx, d, float(f_rot), f_src, scope="cover", images=g
-        )
-        if built is not None:
+        ):
+            att["layer"] = idx
             rung.hypotheses[-1]["cover"] = {
-                "group": k,
-                "centre": int(g[0]),
-                "images": [int(i) for i in g],
+                "centre": int(centre),
+                "images": att["images"],
             }
-    relax_far_layers(
-        rung,
-        data_full,
-        layers=rung.far_layers[n_far:],
-        opts=_dc.replace(seed_relax.options(), stop_before_fill=True),
+            n0 = len(rung.relaxed_layers)
+            relax_far_layers(rung, data_full, layers=[rung.far_layers[-1]], opts=opts)
+            if len(rung.relaxed_layers) > n0:
+                ridx = int(rung.relaxed_layers[-1]["idx"])
+                rh = rung.hypotheses[-1]
+                att["relaxed"] = ridx
+                if rh.get("release_file"):
+                    files[ridx] = rung.stage / rh["release_file"]
+                    member = seed_cover.poses(SfmrReconstruction.load(str(files[ridx])))
+                    a = seed_cover.gate(names, C, R, member)
+                    att["gate"] = None if a is None else _gate_record(a)
+                    if a is not None and seed_cover.passes(a):
+                        n_before = len(names)
+                        names, C, R = seed_cover.carry_over(names, C, R, member, a)
+                        owner += [ridx] * (len(names) - n_before)
+                        accepted.append((ridx, a))
+                        att["accepted"] = True
+                        fails = 0
+                        print(
+                            f"cover: h{ridx} accepted (shared {a['n_shared']}, "
+                            f"rot {a['rot_med_deg']:.2f} deg, cen "
+                            f"{100 * a['cen_med_frac']:.1f}%), +{len(names) - n_before} "
+                            f"images -> {len(names)}"
+                        )
+                        if len(names) - n_before < seed_cover.MIN_NEW_IMAGES:
+                            why = "an accepted member added too few images"
+                            break
+                        continue
+        # A region that did not pass is not tried again from inside it.
+        tried.update(int(i) for i in g if not merged[i])
+        fails += 1
+        print(f"cover: neighbourhood {len(attempts) - 1} not accepted")
+        if fails >= seed_cover.MAX_FAILS_IN_A_ROW:
+            why = f"{fails} neighbourhoods in a row failed"
+            break
+    print(
+        f"cover: {len(attempts)} neighbourhoods tried, {len(accepted)} accepted, "
+        f"{len(names)} images merged; stopped: {why} [{elapsed():.1f}s]"
     )
-    by_idx = {int(h["idx"]): h for h in rung.hypotheses}
-    relaxed = {
-        int(rl["idx"]): int(by_idx[int(rl["idx"])]["paired_with"])
-        for rl in rung.relaxed_layers[n_rel:]
-    }
     del rung.far_layers[n_far:]
     del rung.relaxed_layers[n_rel:]
-    return relaxed
+    return {
+        "win": win,
+        "pick_path": pick_path,
+        "names": names,
+        "C": C,
+        "R": R,
+        "owner": owner,
+        "accepted": accepted,
+        "files": files,
+        "attempts": attempts,
+        "stopped": why,
+        "cap": cap,
+    }
 
 
-def _write_merged(*args):
-    """``seed_cover.write_merged``, as a release writer: the path written, or
-    None with a one-line warning."""
-    try:
-        seed_cover.write_merged(*args)
-        return args[-2]
-    except Exception as exc:  # noqa: BLE001 -- a prototype never kills the run
-        print(f"  [merged release FAILED: {type(exc).__name__}: {exc}]")
-        return None
+def _gate_record(a):
+    return {k: v for k, v in a.items() if k not in ("Q", "t")}
 
 
 @timed("merge_cover")
-def merge_cover(rung, win, cover):
-    """Chain the cover's relaxed members onto the pick ``win`` and commit the
-    result as a ``merged`` member (``seed_cover.merge_members``).  It is not
-    qualified and the rank never reads it."""
-    from sfmtool.reconstruction import SfmrReconstruction
-
+def merge_cover(rung, cover):
+    """Adjust the grown set jointly (``seed_cover.joint_merge``) and commit it
+    as a ``merged`` member.  It is not qualified and the rank never reads it."""
     by_idx = {int(h["idx"]): h for h in rung.hypotheses}
-    pick_file = by_idx[int(win)].get("release_file")
-    files = {
-        i: rung.stage / by_idx[i]["release_file"]
-        for i in cover
-        if by_idx[i].get("release_file")
-    }
-    if pick_file is None:
-        print("cover merge: the pick has no release; nothing merged")
-        return
-    pick_path = rung.stage / pick_file
-    pick = seed_cover.poses(SfmrReconstruction.load(str(pick_path)))
-    members = {
-        i: seed_cover.poses(SfmrReconstruction.load(str(p))) for i, p in files.items()
-    }
-    names, C, R, accepted, rejected = seed_cover.merge_members(pick, members)
-
-    def rec(a):
-        return (
-            None if a is None else {k: v for k, v in a.items() if k not in ("Q", "t")}
-        )
-
+    win, names = cover["win"], cover["names"]
     idx = len(rung.hypotheses)
     tool_options = {
         "hypothesis_index": str(idx),
@@ -5152,42 +5186,62 @@ def merge_cover(rung, win, cover):
         "merged_from": str(int(win)),
         "qualified": "False",
     }
-    posed = np.zeros(len(rung.names), bool)
-    for i in [int(win), *(i for i, _ in accepted)]:
-        posed[by_idx[i]["posed_frames"]] = True
+    record = {}
+
+    def write(out):
+        try:
+            record.update(
+                seed_cover.joint_merge(
+                    cover["pick_path"],
+                    cover["files"],
+                    cover["accepted"],
+                    names,
+                    cover["C"],
+                    cover["R"],
+                    cover["owner"],
+                    out,
+                    tool_options,
+                )
+            )
+            return out
+        except Exception as exc:  # noqa: BLE001 -- a prototype never kills the run
+            print(f"  [merged release FAILED: {type(exc).__name__}: {exc}]")
+            return None
+
     pick_h = by_idx[int(win)]
     res = {
         "f_released": float(pick_h["f"]),
         "inl": float(pick_h["inlier_pct"]) / 100.0,
-        "posed": posed,
-        "reach": capture_reach(np.nonzero(posed)[0]),
+        "posed": np.zeros(len(rung.names), bool),
+        "reach": 0.0,
         "flags": ["merged"],
         "kept": len(names),
         "spread": 0.0,
     }
-    commit_hypothesis(
-        rung,
-        idx,
-        res,
-        lambda out: _write_merged(
-            pick_path, files, names, C, R, accepted, out, tool_options
-        ),
-        model="merged",
-        extra={
-            "merged_from": int(win),
-            "n_images": len(names),
-            "n_images_pick": len(pick[0]),
-            "accepted": [
-                {"idx": int(i), "paired_with": cover[i], **rec(a)} for i, a in accepted
-            ],
-            "rejected": {str(i): rec(a) for i, a in rejected.items()},
-            "evaluation": {"enabled": False, "reason": "merged member"},
-        },
+    commit_hypothesis(rung, idx, res, write, model="merged")
+    kept = set(record.get("kept", []))
+    at = {str(n).replace("\\", "/"): k for k, n in enumerate(rung.names)}
+    shipped = [n for n, o in zip(names, cover["owner"]) if o == -1 or o in kept]
+    posed = np.zeros(len(rung.names), bool)
+    posed[[at[n] for n in shipped if n in at]] = True
+    rung.hypotheses[-1].update(
+        posed=int(posed.sum()),
+        posed_frames=[int(k) for k in np.nonzero(posed)[0]],
+        reach=capture_reach(np.nonzero(posed)[0]),
+        merged_from=int(win),
+        n_images_gated=len(names),
+        n_images=len(shipped),
+        n_images_pick=sum(1 for o in cover["owner"] if o == -1),
+        accepted=[{"idx": int(i), **_gate_record(a)} for i, a in cover["accepted"]],
+        attempts=cover["attempts"],
+        stopped=cover["stopped"],
+        cap=cover["cap"],
+        joint=record,
     )
     print(
-        f"hypothesis {idx} committed: merged from h{win} and "
-        f"{len(accepted)} of {len(files)} cover members "
-        f"({[i for i, _ in accepted]}), {len(pick[0])} -> {len(names)} images, "
+        f"hypothesis {idx} committed: merged from h{win}, "
+        f"{len(cover['accepted'])} members gated, {len(kept)} kept after the joint "
+        f"adjustment, {rung.hypotheses[-1]['n_images_pick']} -> {len(shipped)} images, "
         f"flags merged, qualified False [{elapsed():.1f}s]"
     )
 
@@ -5287,14 +5341,15 @@ def main():
     # (which the battery clears), and because a member measured before the
     # relaxation would be measured on rotations the relaxation moves.
     #
-    # THE COVISIBILITY COVER (prototype, ``SFMTOOL_RELAX_COVER=1``): rotation-
-    # only members over a greedy cover of the capture's covisibility graph,
-    # relaxed up to the fill-in, take the relaxation's place; the layers above
-    # stay committed but are not relaxed.  The merge into the pick runs after
-    # the evaluation battery, which never sees the cover's members.
+    # THE COVER (prototype, ``SFMTOOL_RELAX_COVER=1``): rotation-only members
+    # grown outward from the pick over the covisibility graph, relaxed up to
+    # the fill-in and gated against the pick, take the relaxation's place; the
+    # layers above stay committed but are not relaxed.  The joint adjustment
+    # of the grown set runs after the evaluation battery, which never sees the
+    # cover's members.
     cover = None
     if seed_cover.cover_on():
-        cover = cover_layers(rung, data_full, f_rot, f_src)
+        cover = grow_cover(rung, data_full, hyps, f_rot, f_src)
     elif relax_on():
         relax_far_layers(rung, data_full)
 
@@ -5328,7 +5383,7 @@ def main():
     # rides in the same block.
     attach_evaluation(rung, hyps, data_full, f_vote)
     if cover is not None:
-        merge_cover(rung, win, cover)
+        merge_cover(rung, cover)
     path = write_candidate_solves(rung, win, f_vote, None if vote is None else vote[1])
     n_rel = sum(1 for h in rung.hypotheses if h["release_file"] is not None)
     print(
