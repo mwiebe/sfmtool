@@ -342,9 +342,22 @@ prototype's own edge builder bit for bit, at both its capture-scope settings
 and the fixed ones its rotation core still uses (120 pairs, floors 30 and
 20), before the prototype's member moved onto these calls.
 
-The prototype's rotation core keeps its own edge builder and spanning tree,
-because it forces its gauge pair into the tree, which `average_rotations`
-does not take.
+The prototype's rotation core, `rotation_core_rays`, makes the same calls at
+those fixed settings: `min_pairs=120`, `pairs_per_image=0` and both
+shared-cluster clamps at 30, which is its former rule of the 120 pairs
+sharing the most clusters among those sharing at least 30, pair for pair, and
+`ray_rotation_edges` at its defaults. It fixes its metric gauge on a ray-space
+essential pair `(a, b)` and needs the averaged rotations to agree with that
+pair's relative rotation, so it adds the pair as one more edge, weighted by
+the sum of every other edge's inlier count. That edge is heavier than any
+other, so the tree takes it first, and in the chordal mean at `a` or `b` it
+weighs at least as much as all that image's other edges together. The core
+then multiplies every rotation by `a`'s inverse, so `a` has the identity
+rotation, and treats the images outside the averaging's component as outside
+its skeleton. The averaging still moves `b` off the pair's rotation a little:
+on the eight pick-suite captures only `KerryPark480` reaches this core, and
+there `b`'s rotation relative to `a`'s ends 0.06° from the pair's on the
+22-image core and 0.28° to 0.29° on the 3-image cores of later attempts.
 
 ### Errors
 
