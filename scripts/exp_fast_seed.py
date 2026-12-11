@@ -2005,23 +2005,6 @@ def grow_to_cap_rays(groups, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
     ]
 
 
-def _pair_counts(obs_c, obs_i, n_img, n_cl):
-    """Shared-cluster counts over every image pair (upper triangle)."""
-    from scipy import sparse
-
-    m = sparse.csr_matrix(
-        (
-            np.ones(len(obs_i), np.int32),
-            (obs_i.astype(np.int64), obs_c.astype(np.int64)),
-        ),
-        shape=(n_img, n_cl),
-    )
-    m.data[:] = 1
-    counts = np.asarray((m @ m.T).todense())
-    np.fill_diagonal(counts, 0)
-    return np.triu(counts)
-
-
 def far_field_fit(obs_c, obs_i, u, n_img, n_cl, f, image_count, images=None):
     """The FAR-FIELD READING of a set of frames: one rotation per frame at one
     shared centre and one direction per cluster, by core's rotation-only start
@@ -2099,109 +2082,6 @@ def far_field_fit(obs_c, obs_i, u, n_img, n_cl, f, image_count, images=None):
     )
 
 
-def rotation_core_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
-    """The rotation core's FAR-FIELD ROTATION EDGES: for each of the best-covisible
-    image pairs, the rotation that explains its correspondences as a pure
-    turn of unit rays, with the count that supports it.
-
-    Ray space is what makes this camera-model-agnostic: a parallax-free pair
-    simply IS a rotation of unit rays under whatever map the context installs,
-    so nothing here constructs a conjugate homography and nothing assumes a
-    locally-linear image.  The angular consensus bound comes from a pixel
-    tolerance through the map's local ``dr/dtheta`` (`fisheye_ray_tol`), which
-    is the focal for an equidistant map and a lower bound on it for a pinhole
-    one -- conservative in the direction that costs edges rather than invents
-    them.
-
-    Returns ``(per-image cluster index, candidate pairs, edges)`` with each
-    edge ``(inliers, a, b, R_ab)``, or None when the pair graph is too thin to
-    produce any."""
-    from sfmtool.geometry import fit_ray_rotation
-
-    counts = _pair_counts(obs_c, obs_i, n_img, n_cl)
-    ia, ib = np.nonzero(counts >= FISHEYE_PAIR_MIN_CORR)
-    if len(ia) < 2:
-        return None
-    order = np.argsort(-counts[ia, ib], kind="stable")[:max_pairs]
-    pairs = [(int(ia[k]), int(ib[k])) for k in order]
-    index = _image_cluster_index(obs_c, obs_i, u, n_img)
-
-    tol = fisheye_ray_tol(f)
-    cam = make_cam(f)
-    edges = []
-    for a, b in pairs:
-        x1, x2, _ids = _pair_from_index(index, a, b)
-        px1, px2 = _cap_corr(x1, x2)
-        r1 = np.ascontiguousarray(cam.pixel_to_ray_batch(px1))
-        r2 = np.ascontiguousarray(cam.pixel_to_ray_batch(px2))
-        fit = fit_ray_rotation(
-            r1,
-            r2,
-            max_angle_rad=tol,
-            min_inliers=FISHEYE_ROT_MIN_INL,
-            samples=FISHEYE_PAIR_SAMPLES,
-            seed=0,
-        )
-        if fit is None:
-            continue
-        inl = np.asarray(fit["inliers"], dtype=bool)
-        edges.append((int(inl.sum()), a, b, np.asarray(fit["rotation"])))
-    if not edges:
-        return None
-    return index, pairs, edges
-
-
-def rotation_spanning_tree(edges, n_img, gauge):
-    """Absolute rotations from rotation edges: a maximum-consensus spanning
-    tree, chained breadth-first from its root.
-
-    ``gauge`` is ``(a, b, R_ab)`` -- an edge forced into the tree before any
-    other and used as the root, so a caller that fixes its metric gauge on a
-    particular pair gets a skeleton that agrees with it by construction.
-
-    Returns ``(rvec (n_img, 3), {image: R})`` over the chained component, or
-    None when fewer than three images chain."""
-    parent = list(range(n_img))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    tree = {}
-
-    def add_edge(a, b, rot_ab):
-        ra, rb = find(a), find(b)
-        if ra == rb:
-            return
-        parent[ra] = rb
-        tree.setdefault(a, []).append((b, rot_ab))
-        tree.setdefault(b, []).append((a, rot_ab.T))
-
-    add_edge(gauge[0], gauge[1], gauge[2])
-    for _n, a, b, rot_ab in sorted(edges, key=lambda e: -e[0]):
-        add_edge(a, b, rot_ab)
-
-    root = gauge[0]
-
-    rvec = np.zeros((n_img, 3))
-    abs_rot = {root: np.eye(3)}
-    queue = [root]
-    while queue:
-        i = queue.pop(0)
-        for j, rot_ij in tree.get(i, ()):
-            if j in abs_rot:
-                continue
-            abs_rot[j] = rot_ij @ abs_rot[i]
-            queue.append(j)
-    if len(abs_rot) < 3:
-        return None
-    for i, r in abs_rot.items():
-        rvec[i] = Rotation.from_matrix(r).as_rotvec()
-    return rvec, abs_rot
-
-
 def resect_locked(cam, q_wxyz, points, uv):
     """Rotation-locked translation of one skeleton image, or None.
 
@@ -2250,58 +2130,103 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     valid over the whole sphere (theta >= 90 degrees rays participate like any
     others).  So:
 
-      * fit a ray rotation on every candidate covisible pair; the pairs a
-        rotation explains are the far-field edges;
-      * chain a maximum-consensus spanning tree into absolute rotations;
-      * fix the gauge with the best ray-space epipolar pair (that edge is
-        forced into the tree, so the skeleton and the baseline agree by
-        construction), triangulate, and grow the remaining skeleton images by
-        ROTATION-LOCKED resection — the native `resect_translation`, whose
-        ray-space rows are camera-model-agnostic.
+      * take the ``max_pairs`` pairs sharing the most clusters, each sharing
+        at least ``FISHEYE_PAIR_MIN_CORR``, and fit a ray rotation on each
+        (core's ``rotation_edge_candidates_by_shared_clusters`` and
+        ``ray_rotation_edges``); the pairs a rotation explains are the
+        far-field edges;
+      * fix the gauge with the best ray-space epipolar pair, and average the
+        edges into absolute rotations (core's ``average_rotations``, weighted
+        by inlier counts) with that pair's rotation added as an edge that
+        outweighs all the others together, so the tree takes it first and the
+        chordal mean keeps the skeleton close to the baseline; then re-gauge
+        so the pair's first image has the identity rotation;
+      * triangulate, and grow the remaining skeleton images by ROTATION-LOCKED
+        resection — the native `resect_translation`, whose ray-space rows are
+        camera-model-agnostic.
 
     Returns ``rotation_core``'s tuple (inlier fraction, parallax, rvec, tvec,
     points, posed mask, median inlier fraction), or None."""
+    from sfmtool.geometry import (
+        average_rotations,
+        covisible_image_pairs,
+        ray_rotation_edges,
+        rotation_edge_candidates_by_shared_clusters,
+    )
 
-    found = rotation_core_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs)
-    if found is None:
+    c32, i32 = _step_indexes(obs_c, obs_i)
+    uv = np.ascontiguousarray(u, dtype=np.float64)
+    # A budget of exactly ``max_pairs`` and a floor of exactly
+    # FISHEYE_PAIR_MIN_CORR shared clusters.
+    cand = rotation_edge_candidates_by_shared_clusters(
+        **covisible_image_pairs(c32, i32, uv),
+        image_count=n_img,
+        min_pairs=max_pairs,
+        pairs_per_image=0,
+        min_shared_clusters_floor=FISHEYE_PAIR_MIN_CORR,
+        min_shared_clusters_ceiling=FISHEYE_PAIR_MIN_CORR,
+    )
+    pairs = [(int(a), int(b)) for a, b in cand["image_pairs"]]
+    if len(pairs) < 2:
         return None
-    index, pairs, edges = found
-    seed_pair = _best_ray_pair(index, pairs, f)
+    found = ray_rotation_edges(
+        [make_cam(f)],
+        np.zeros(n_img, np.uint32),
+        c32,
+        i32,
+        uv,
+        cand["image_pairs"],
+        max_error_px=FISHEYE_TOL_PX,
+        max_correspondences=FISHEYE_PAIR_CORR,
+        min_inliers=FISHEYE_ROT_MIN_INL,
+        samples=FISHEYE_PAIR_SAMPLES,
+    )
+    if len(found["image_pairs"]) == 0:
+        return None
+    seed_pair = _best_ray_pair(_image_cluster_index(obs_c, obs_i, u, n_img), pairs, f)
     if seed_pair is None:
         return None
     _key, sa, sb, pose = seed_pair
-    chained = rotation_spanning_tree(edges, n_img, gauge=(sa, sb, pose["rot"]))
-    if chained is None:
+    weights = found["inlier_counts"].astype(np.float64)
+    avg = average_rotations(
+        np.vstack([found["image_pairs"], [[sa, sb]]]).astype(np.uint32),
+        np.concatenate([found["rotations"], pose["rot"][None]]),
+        weights=np.append(weights, weights.sum()),
+    )
+    posed_idx = np.asarray(avg["image_indexes"], dtype=np.int64)
+    if sa not in posed_idx or len(posed_idx) < 3:
         return None
-    rvec, abs_rot = chained
+    rots = np.asarray(avg["rotations"])
+    rots = rots @ rots[np.searchsorted(posed_idx, sa)].T
+    rvec = np.zeros((n_img, 3))
+    rvec[posed_idx] = Rotation.from_matrix(rots).as_rotvec()
+    skeleton = np.zeros(n_img, bool)
+    skeleton[posed_idx] = True
     tvec = np.zeros((n_img, 3))
     posed = np.zeros(n_img, bool)
     posed[sa] = posed[sb] = True
     tvec[sb] = pose["tvec"]
 
     cam = make_cam(f)
-    obs_c32, obs_i32 = _step_indexes(obs_c, obs_i)
     pts = triangulate(obs_c, obs_i, u, rvec, tvec, posed, n_cl, f)
     # Rotation-locked translation growth over the skeleton, most-supported
     # first; an image whose locked resection fails simply stays unposed and
     # the caller's P3P growth may still reach it.
     accepted = []
-    for _round in range(len(abs_rot)):
-        in_skeleton = np.zeros(n_img, bool)
-        in_skeleton[list(abs_rot)] = True
+    for _round in range(len(posed_idx)):
         cnt = count_observations_of_finite_points(
-            obs_c32, obs_i32, pts, n_img, images=~posed & in_skeleton
+            c32, i32, pts, n_img, images=~posed & skeleton
         )
         j = int(np.argmax(cnt))
         if cnt[j] < 12:
             break
-        g = gather_image_correspondences(j, obs_c32, obs_i32, u, pts)
+        g = gather_image_correspondences(j, c32, i32, u, pts)
         q = quaternions_wxyz(rvec[j])
         out = resect_locked(cam, q, g["points"], g["uv"])
         if out is None:
             if RESECT_TRACE:
                 print(f"    [resect img {j}: failed, dropped from the skeleton]")
-            del abs_rot[j]
+            skeleton[j] = False
             continue
         if RESECT_TRACE:
             rn = np.asarray(out["residual_norms"], dtype=np.float64)
