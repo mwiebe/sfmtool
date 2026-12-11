@@ -168,44 +168,20 @@ def run_member(m, source, opts=None):
             f"{census['n_points_relax']}, orientation {out['orientation']}"
         )
 
-    # -- stage 3: the fill-in ----------------------------------------------
+    # -- stages 3, 3b and 4: the fill-in, the single-measurement points and
+    # the hand-over -- or none of them, for a member that stops before the
+    # fill-in (``opts.stop_before_fill``) and keeps only its own admission.
     f_eq = lens.equivalent_focal(cam, thetas)
     if not (np.isfinite(f_eq) and f_eq > 0):
         f_eq = float(m.f_eq)
-    tol_rad = ev.E_TOL_PX / f_eq
-    with timing.stage("relax.fill"):
-        mx, state, fill_census = fill.fill_in(m, source, cam, state, tol_rad, opts, say)
-    census["fill"] = fill_census
-    if say:
-        say(
-            f"  relax: filled in +{fill_census.get('n_added', 0)} clusters, "
-            f"{fill_census.get('n_finite_after_fill')} finite"
+    if opts.stop_before_fill:
+        mx = m
+        skipped = {"refused": "stopped before the fill-in"}
+        census.update(fill=dict(skipped, rings=[]), reconcile=skipped, evict=skipped)
+    else:
+        mx, state = _fill_in(
+            m, source, cam, state, ev.E_TOL_PX / f_eq, f_eq, opts, say, census
         )
-
-    # -- stage 3b: the points that rest on one measurement ------------------
-    with timing.stage("relax.reconcile"):
-        mx, state, rcens = reconcile.reconcile_stage(
-            mx,
-            cam,
-            state,
-            getattr(source, "refine_radius", None),
-            tol_rad,
-            f_eq,
-            say,
-        )
-    census["reconcile"] = rcens
-
-    # -- stage 4: the hand-over to the fill-in's own features --------------
-    with timing.stage("relax.evict"):
-        state, ecens = evict.evict_stage(
-            mx,
-            cam,
-            state,
-            getattr(source, "refine_radius", None),
-            fill_census.get("adm_floor_px"),
-            say,
-        )
-    census["evict"] = ecens
 
     # -- stage 5: the late lens release ------------------------------------
     n_finite = int((~np.asarray(state["at_inf"], bool)).sum())
@@ -317,6 +293,49 @@ def run_member(m, source, opts=None):
         census=census,
         runaway_frames=frows,
     )
+
+
+def _fill_in(m, source, cam, state, tol_rad, f_eq, opts, say, census):
+    """Stages 3, 3b and 4 on one member: the fill-in, the points that rest on
+    one measurement, and the hand-over to the fill-in's own features.  Writes
+    each stage's census into ``census`` and returns ``(member, state)``, the
+    member extended by the clusters the fill-in admitted."""
+    # -- stage 3: the fill-in ----------------------------------------------
+    with timing.stage("relax.fill"):
+        mx, state, fill_census = fill.fill_in(m, source, cam, state, tol_rad, opts, say)
+    census["fill"] = fill_census
+    if say:
+        say(
+            f"  relax: filled in +{fill_census.get('n_added', 0)} clusters, "
+            f"{fill_census.get('n_finite_after_fill')} finite"
+        )
+
+    # -- stage 3b: the points that rest on one measurement ------------------
+    with timing.stage("relax.reconcile"):
+        mx, state, rcens = reconcile.reconcile_stage(
+            mx,
+            cam,
+            state,
+            getattr(source, "refine_radius", None),
+            tol_rad,
+            f_eq,
+            say,
+        )
+    census["reconcile"] = rcens
+
+    # -- stage 4: the hand-over to the fill-in's own features --------------
+    with timing.stage("relax.evict"):
+        state, ecens = evict.evict_stage(
+            mx,
+            cam,
+            state,
+            getattr(source, "refine_radius", None),
+            fill_census.get("adm_floor_px"),
+            say,
+        )
+    census["evict"] = ecens
+
+    return mx, state
 
 
 def lens_block(cam, thetas):
