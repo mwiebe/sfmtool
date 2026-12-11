@@ -5,13 +5,11 @@
 
 Holds the per-run camera context -- image size, radial chart, focal, spline
 coefficients -- that every camera the seed builds is made from, the
-model-generic depth and field tests taken against it, the member-order and
-relative-warp helpers the cluster loader in `scripts/exp_fast_seed.py` uses,
-`triangulate`, the one triangulation both scripts call, `quaternions_wxyz`,
+model-generic depth and field tests taken against it, `triangulate`, the one triangulation both scripts call, `quaternions_wxyz`,
 which converts the poses `triangulate` and the growth loops hold to the
 quaternions the core bindings take, the
-densification that triangulates every cluster at final poses, and the writers
-that put the result on disk (the final save and the debug seed snapshots).
+densification that triangulates every cluster at final poses, and the
+release-grade writers that put the result on disk.
 
 The camera context here is the seed's ONLY one: `scripts/exp_fast_seed.py`
 re-exports `set_camera_context`, `camera_context`, `make_cam`,
@@ -21,7 +19,6 @@ through them and drives these writers;
 against a synthetic capture.
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -42,12 +39,6 @@ from sfmtool.geometry import (
 WS = Path(sys.argv[1] if len(sys.argv) > 1 else "e_seoul_ws")
 F_GRID = [0.55, 0.7, 0.9, 1.2, 1.6]  # focal candidates, in units of max(w, h)
 TRIM_PX = 4.0  # BA inter-round observation trim threshold
-
-
-# Fronto-parallel prior damping the seed writer's own tilt solve: the
-# out-of-plane slope b_z is the weakly observed, depth-like direction, so an
-# undamped solve on a narrow-baseline window is noise.
-WRITER_FRONTO_LAM = 0.3
 
 
 # The whole seed pipeline works in the CANONICAL camera frame (-Z forward, +Y
@@ -188,16 +179,14 @@ def fisheye_stage1():
     """Whether a FISHEYE-CHART camera context is installed — the single test
     every Phase-4 branch is gated on, and the one ``exp_fast_seed`` gates its
     own fisheye-native path on.  The fisheye chart only ever arrives through
-    ``set_camera_context``, which stage 1 calls on a CONFIRMED both-cells verdict
-    (routing by default, unless ``SFMTOOL_FISHEYE_SEED=0`` refuses it), so no
-    capture the arbitration did not confirm as fisheye can reach any fisheye
-    branch.
+    ``set_camera_context``, which stage 1 calls on a CONFIRMED both-cells
+    verdict, so no capture the arbitration did not confirm as fisheye can reach
+    any fisheye branch.
 
     A question about the CHART, not about the lens: what the branches gated here
-    ask — the ray-range depth measure, the imaged-cone field test, the writer's
-    model-generic surfel arm — is whether the map images past 90 degrees, which
-    is settled by the chart alone and unmoved by how many knots the run has
-    grown."""
+    ask — the ray-range depth measure, the imaged-cone field test — is whether
+    the map images past 90 degrees, which is settled by the chart alone and
+    unmoved by how many knots the run has grown."""
     return spline_model()[2]
 
 
@@ -389,70 +378,6 @@ def _field_d_max(cam):
 _field_theta_max = _field_d_max
 
 
-def _colmap_proj_jacobian(cam, xc_col, s_flip, rel_step=1e-5):
-    """Per-row 2x3 pixel Jacobian ``d(u, v)/d x`` of ``cam`` at the COLMAP-frame
-    (+Z forward) camera-space points ``xc_col``.
-
-    The camera object projects CANONICAL (-Z forward) rays, and the two frames
-    differ by the involution ``S = diag(1, -1, -1)``, so ``x_can = S x_col`` and
-    the chain rule is a column-wise sign flip: ``J_col = J_can · S``.  ``J_can``
-    is a central difference of ``ray_to_pixel_batch``, which is what makes this
-    model-generic — the same measure ``WarpMap`` takes its warp Jacobian by,
-    valid for the equidistant map at every theta including past 90 degrees,
-    where no image-plane form exists.  The step is relative to each row's own
-    range so it is scale-free (the projection is degree-0 homogeneous in the
-    ray, so only the direction matters).
-
-    Returns an ``(n, 2, 3)`` array."""
-    xc_can = np.ascontiguousarray(xc_col * s_flip)
-    h = rel_step * np.maximum(np.linalg.norm(xc_can, axis=1), 1e-12)
-    out = np.zeros((len(xc_can), 2, 3))
-    for j in range(3):
-        step = np.zeros_like(xc_can)
-        step[:, j] = h
-        plus = np.asarray(
-            cam.ray_to_pixel_batch(np.ascontiguousarray(xc_can + step)),
-            dtype=np.float64,
-        )
-        minus = np.asarray(
-            cam.ray_to_pixel_batch(np.ascontiguousarray(xc_can - step)),
-            dtype=np.float64,
-        )
-        out[:, :, j] = (plus - minus) / (2.0 * h)[:, None] * s_flip[j]
-    return out
-
-
-# ── Cluster member helpers (used by exp_fast_seed's loader) ──────────────────
-
-
-def relative_warps(shapes, obs_c, reference_members):
-    """Reference->member warps ``W = S.S_ref^-1`` from stored absolute shapes.
-
-    Since .matches format version 5 the affine's leading 2x2 is the member's
-    ABSOLUTE affine shape ``S = W.S_ref`` -- the detector's canonical unit
-    frame mapped onto that member's image pixels -- not the reference-relative
-    warp.  Consumers that want image-space SIZE read ``S`` directly; consumers
-    that want the warp between two views of one patch (the surfel writer's
-    tilt solve) invert the cluster's own reference row ``S_ref`` to get it
-    back.
-
-    ``shapes`` is ``(K, 2, 2)``, ``obs_c`` the per-member cluster id, and
-    ``reference_members`` the per-cluster global member index (``0xFFFFFFFF``
-    where the cluster carries no reference).  Members of a reference-less
-    cluster have no recoverable warp -- a derived file whose reference fell
-    outside its restriction -- and come back as zeros, exactly like the
-    all-zero rows of members that were never evaluated.
-    """
-    refs = np.asarray(reference_members)
-    have = refs != np.iinfo(np.uint32).max
-    out = np.zeros_like(shapes)
-    rows = np.nonzero(have[obs_c])[0]
-    if len(rows):
-        s_ref = shapes[refs[obs_c[rows]].astype(np.int64)]
-        out[rows] = shapes[rows] @ np.linalg.inv(s_ref)
-    return out
-
-
 # ── Perspective conversion + triangulation ───────────────────────────────────
 
 
@@ -496,27 +421,6 @@ def dense_structure(all_c, all_i, all_u, f, rvec, tvec, pts, posed, quiet=False)
     return pts, keep, res
 
 
-# ── Seed-stage snapshots (debug) ─────────────────────────────────────────────
-# When SFMTOOL_SEED_SNAPSHOT_DIR is set, the SEED stage writes a numbered .sfmr
-# at every checkpoint of its pipeline — stage 1's affine factorization, probe,
-# widen and photometric verify (exp_fast_seed), the released estimate of each
-# pass, and this module's photometric finalization (dense / embed / culled) — so
-# every intermediate state can be opened in the SfM Explorer.  Unset (the
-# default) every hook is a no-op and the run is byte-identical to production.
-# Files are named `NN-<stage>[-<pass>-<attempt>].sfmr` with NN the checkpoint
-# index, so a directory listing reads in pipeline order.
-
-
-def seed_snapshot_path(tag):
-    """Output path for a seed snapshot, or None when snapshots are disabled."""
-    snap_dir = os.environ.get("SFMTOOL_SEED_SNAPSHOT_DIR")
-    if not snap_dir:
-        return None
-    out = Path(snap_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    return out / f"{tag}.sfmr"
-
-
 def seed_snapshot(
     tag,
     data,
@@ -525,11 +429,10 @@ def seed_snapshot(
     tvec,
     pts,
     posed,
+    path,
     extra_tool_options=None,
-    path=None,
-    release_grade=False,
 ):
-    """Write one seed checkpoint as a dense, Explorer-loadable .sfmr.
+    """Write one seed state as a dense, Explorer-loadable release-grade .sfmr.
 
     ``rvec``/``tvec``/``posed`` are indexed by ``data``'s image index and
     ``pts`` by its cluster index — a caller holding a thinned working set maps
@@ -539,14 +442,9 @@ def seed_snapshot(
     must never kill the run it instruments, so every failure is caught and
     reported as a one-line warning.
 
-    ``path`` names an explicit destination instead of the env-gated snapshot
-    directory, for the artifacts a run writes unconditionally (the seed's
-    per-hypothesis releases); ``release_grade`` writes poses and points only.
+    ``path`` is the destination; ``tag`` names the state in the one-line
+    messages.  The file holds poses and points only.
     """
-    if path is None:
-        path = seed_snapshot_path(tag)
-    if path is None:
-        return None
     try:
         global _CAM_WH
         if _CAM_WH is None:
@@ -585,7 +483,6 @@ def seed_snapshot(
             path,
             tool_options=extra_tool_options,
             quiet=True,
-            release_grade=release_grade,
         )
         print(
             f"  [seed-snapshot {path.name}: {int(np.asarray(posed).sum())} posed, "
@@ -690,25 +587,22 @@ def save_sfmr(
     return_alive=False,
     tool_options=None,
     quiet=False,
-    release_grade=False,
     operation="cluster_bootstrap",
 ):
-    """Write the seed solve as an ``embedded_patches`` reconstruction.
+    """Write the seed solve as a release-grade reconstruction: poses and
+    points, with no patch frames and no normals.
 
     The seed's observations are the cluster patches' *refined*
-    positions, not the SIFT detections, so they are stored inline as
-    ``keypoints_xy`` rather than as feature indexes into the ``.sift``
-    files (which would silently resolve back to the unrefined seeds).
+    positions, not the SIFT detections, so they are carried inline as
+    ``keypoints_xy``: a release-grade file is read on its own, often against
+    a workspace whose `.sift` files were never written.
 
-    ``tool_options`` merges extra entries into the file's metadata (a debug
-    snapshot declares what state it holds); ``operation`` names the stage that
+    ``tool_options`` merges extra entries into the file's metadata (a release
+    declares which hypothesis it holds); ``operation`` names the stage that
     produced the artifact, which a reader takes the file's provenance from, and
     stays ``cluster_bootstrap`` unless the caller is a different stage;
     ``quiet`` suppresses the summary
-    line so an instrumented run stays readable.  ``release_grade`` stops at
-    poses and points — no keypoint passthrough and no patch frames — which is
-    what an inspectable side artifact needs and is far cheaper: the surfel
-    solve below opens every posed image's `.sift` affine array.
+    line so an instrumented run stays readable.
     """
     from sfmtool import load_workspace_config
     from sfmtool.colmap.convention import world_rotate_w
@@ -739,10 +633,10 @@ def save_sfmr(
     # frame, so the images that carry one are exactly the posed set; the rest
     # hold the shared default seed pose (identical camera centers), which both
     # misrepresents the reconstruction (phantom cameras at the origin) and, when
-    # many frames are unposed (e.g. an early growth snapshot), overflows the
+    # many frames are unposed (e.g. an early growth stage), overflows the
     # viewer's k-d tree spatial index. Compact the per-image arrays and remap
     # the observation image indexes; everything downstream then works in the
-    # posed-only image space (embedded_patches cannot be image-subset later).
+    # posed-only image space.
     posed_img = np.unique(track_img)
     if len(posed_img) < len(names):
         img_remap = np.full(len(names), -1, np.int64)
@@ -766,8 +660,7 @@ def save_sfmr(
     q_can = quaternions_wxyz(world_rotate_w(rot_int.reshape(-1, 3)).reshape(-1, 3, 3))
     t_can = tvec
     p_can = world_rotate_w(positions)
-    # The seed triangulates finite points only, so every row is w = 1; the
-    # file's positions and the patch centres below are this one array.
+    # The seed triangulates finite points only, so every row is w = 1.
     positions_xyzw = finite_positions_xyzw(p_can)
 
     image_dir = WS.resolve()
@@ -841,276 +734,14 @@ def save_sfmr(
         "feature_tool_hashes": ft_hashes,
         "sift_content_hashes": sc_hashes,
         "thumbnails_y_x_rgb": np.stack(thumbnails).astype(np.uint8),
+        "keypoints_xy": keypoints_xy,
     }
-    if release_grade:
-        # A release-grade file is read on its own, often against a workspace
-        # whose `.sift` files were never written (the observations came from the
-        # cluster patches). Carry the refined positions inline so its
-        # observations stay readable; the patch-bearing path below states them
-        # as an `embedded_patches` file instead.
-        sfmr_dict["keypoints_xy"] = keypoints_xy
 
     recon = SfmrReconstruction.from_data(workspace_dir, sfmr_dict)
-
-    if release_grade:
-        # Poses and points, and stop: no keypoint passthrough, no patch cloud,
-        # no normals.  The surfel solve below is the expensive half of this
-        # writer (a `.sift` read per posed image plus a per-point least
-        # squares), and a side artifact meant for inspection carries none of it.
-        recon.save(out_path)
-        if not quiet:
-            print(f"\nwrote {out_path} ({len(alive)} points, release-grade)")
-        return (recon, alive, posed_img) if return_alive else recon
-
-    # ── Surfel frames copied from the cluster patches ────────────────────
-    # Each member's stored 2x2 warp is the projection of the cluster's
-    # common surfel into that image, so the 3D patch frame is recoverable:
-    # solve J_k·B = A_k per point (J_k the projection Jacobian at the
-    # point, B the 3x2 map from reference-image pixels to 3D on the surfel
-    # plane; the reference row contributes J_ref·B = I), then
-    # u = B·(r, 0), v = B·(0, r) with r the refinement radius in reference
-    # pixels (keypoint-frame radius x the reference feature's scale).
-    from sfmtool.patches import PatchCloud
-    from sfmtool.fileio import read_sift, read_sift_metadata
-    from sfmtool.colmap.convention import world_rotate_w
-    from sfmtool.sift.file import get_sift_path_for_image
-
-    feature_scales = {}
-    image_file_hashes = []
-    for i, name in enumerate(names):
-        sp = get_sift_path_for_image(workspace_dir / name)
-        meta = read_sift_metadata(sp)["metadata"]
-        image_file_hashes.append(bytes.fromhex(meta["image_file_xxh128"]))
-        shapes = np.asarray(read_sift(sp)["affine_shapes"], dtype=np.float64)
-        feature_scales[i] = 0.5 * (
-            np.linalg.norm(shapes[:, :, 0], axis=1)
-            + np.linalg.norm(shapes[:, :, 1], axis=1)
-        )
-
-    # The surfel-frame solve below runs in the COLMAP +Z-forward camera frame,
-    # so it runs on the poses flipped back to that frame by S = diag(1, -1, -1);
-    # its world-space u/v/normal outputs convert to the canonical world by the
-    # same W as the points, at the end.  Positions stay in the COLMAP-world
-    # gauge.
-    #
-    # There are two arms.  The PERSPECTIVE arm is the historical one, written
-    # against the pinhole projection Jacobian `(f/z)[I | -p_r]` and its
-    # `z > 0` in-front test, with the reference right-inverse `(z/f)[I; 0]` and
-    # the null direction `X/z`.  Under a RAY-PATH context (fisheye) both are
-    # wrong: `z` is not a distance past 90 deg off axis (it crosses zero and
-    # then goes negative over the very periphery a >180 deg capture exists to
-    # image), and the pinhole Jacobian describes a different map.  The fisheye
-    # arm is the same solve stated model-generically -- the camera's own 2x3
-    # Jacobian, its minimum-norm right inverse, and the unit viewing ray as the
-    # null direction -- which reduces to the perspective arm up to a
-    # reparameterization of the out-of-plane slope.  Both are kept because the
-    # Tikhonov prior and the obliquity cap live on that slope, so the pinhole
-    # path stays bit-identical only if its own parameterization does.
-    fisheye_frames = fisheye_stage1()
-    s_flip = np.array([1.0, -1.0, -1.0])
-    rot_all = Rotation.from_rotvec(rvec).as_matrix() * s_flip[None, :, None]
-    tvec_col = tvec * s_flip
-    warps = data["obs_warp"][ko]
-    is_ref = data["obs_ref"][ko]
-    radius_kf = data["refine_radius"]
-    half_u = np.zeros((len(alive), 3), dtype=np.float64)
-    half_v = np.zeros((len(alive), 3), dtype=np.float64)
-    normals = np.zeros((len(alive), 3), dtype=np.float64)
-    p_starts = np.searchsorted(point_idx, np.arange(len(alive) + 1))
-    # The reference constraint J_ref·B = I determines B up to a 2-vector
-    # b_z — the surfel's out-of-plane slope in the reference camera frame
-    # (B = R_refᵀ·[(z_r/f)·I + p_r·b_z ; b_z] with p_r the normalized ref
-    # coords).  Each other member contributes A_k − (z_r/f)·M2 = c_k·b_z
-    # with M = J_k·R_refᵀ = [M2 | m3] and c_k = M2·p_r + m3.  The tilt is
-    # exactly the depth-like weakly-observed direction, so the solve gets a
-    # fronto-parallel Tikhonov prior (weight relative to the members'
-    # leverage) and a hard obliquity cap; these are what the photometric
-    # normal refinement later polishes.
-    tan_cap = np.tan(np.radians(80.0))
-    # Under the fisheye context, every kept observation's camera-frame point and
-    # the camera model's own 2x3 pixel Jacobian there, taken ONCE for the whole
-    # writer by central difference of ``ray_to_pixel`` — the same measure
-    # ``WarpMap`` takes its warp Jacobian by, so the frames agree with the render.
-    xc_obs = j_obs = None
-    if fisheye_frames:
-        xc_obs = (
-            np.einsum("nij,nj->ni", rot_all[track_img], positions[point_idx])
-            + tvec_col[track_img]
-        )
-        j_obs = _colmap_proj_jacobian(make_cam(float(f)), xc_obs, s_flip)
-    # Patch EXTENT for every point at once, through THE CAMERA'S OWN sizing rule
-    # (``CameraIntrinsics.pixel_radius_to_world_batch``): the world size that
-    # subtends the detection's pixel radius at the reference view.  One rule for
-    # every model — it reduces to `r_px*|z|/f` for a pinhole and `r_px*d/f` under
-    # the equidistant map — and, more to the point, it is the SAME
-    # implementation ``PatchExtent::FeatureSize`` uses, so this writer and the
-    # core cannot drift apart.  (They did once: the writer carried a hand-copied
-    # pinhole formula through Phase 3b, which is exactly how a fisheye seed came
-    # to be sized through a pinhole camera.)
-    ref_row = np.full(len(alive), -1, np.int64)
-    for p in range(len(alive)):
-        lo, hi = int(p_starts[p]), int(p_starts[p + 1])
-        here = np.nonzero(is_ref[lo:hi])[0]
-        if len(here):
-            ref_row[p] = lo + int(here[0])
-    ext_all = np.zeros(len(alive))
-    has_ref = ref_row >= 0
-    if has_ref.any():
-        rr = ref_row[has_ref]
-        ri = track_img[rr]
-        xc_ref_all = (
-            np.einsum("nij,nj->ni", rot_all[ri], positions[has_ref]) + tvec_col[ri]
-        )
-        r_px_all = np.array(
-            [
-                radius_kf * feature_scales[int(i)][int(track_feat[k])]
-                for i, k in zip(ri.tolist(), rr.tolist())
-            ]
-        )
-        ext_all[has_ref] = make_cam(float(f)).pixel_radius_to_world_batch(
-            # The camera projects CANONICAL rays; the writer works in the COLMAP
-            # frame, and the two differ by the involution S = diag(1, -1, -1).
-            np.ascontiguousarray(xc_ref_all * s_flip),
-            np.ascontiguousarray(r_px_all),
-        )
-    for p in range(len(alive)):
-        lo, hi = int(p_starts[p]), int(p_starts[p + 1])
-        refs_here = np.nonzero(is_ref[lo:hi])[0]
-        if len(refs_here) == 0:
-            continue  # reference member trimmed: leave the zero (no-patch) frame
-        k_ref = lo + int(refs_here[0])
-        i_ref = int(track_img[k_ref])
-        x_pt = positions[p]
-        r_ref = rot_all[i_ref]
-        xc_ref = r_ref @ x_pt + tvec_col[i_ref]
-        if fisheye_frames:
-            # RANGE, not optical-axis depth: the distance an angular size
-            # ``r_px / f`` actually spans, and the one quantity that stays
-            # positive over a >180 deg field.
-            d_ref = max(float(np.linalg.norm(xc_ref)), 1e-6)
-            n_ref = xc_ref / d_ref  # unit viewing ray == null direction of J_ref
-            scale_ref = d_ref / f
-            b_perp = np.linalg.pinv(j_obs[k_ref])  # 3x2, columns ⊥ n_ref
-        else:
-            z_ref = max(xc_ref[2], 1e-6)
-            p_r = xc_ref[:2] / z_ref
-            scale_ref = z_ref / f
-        rows, rhs = [], []
-        for k in range(lo, hi):
-            if k == k_ref:
-                continue
-            i = int(track_img[k])
-            if fisheye_frames:
-                m = j_obs[k] @ rot_all[i] @ r_ref.T
-                c_k = m @ n_ref
-                resid = warps[k] - m @ b_perp
-            else:
-                xc = rot_all[i] @ x_pt + tvec_col[i]
-                z = max(xc[2], 1e-6)
-                j_proj = (f / z) * np.array(
-                    [[1.0, 0.0, -xc[0] / z], [0.0, 1.0, -xc[1] / z]]
-                )
-                m = j_proj @ rot_all[i] @ r_ref.T
-                c_k = m[:, :2] @ p_r + m[:, 2]
-                resid = warps[k] - scale_ref * m[:, :2]
-            for j in range(2):
-                rows.append([c_k[0] * (1 - j), c_k[0] * j])
-                rows.append([c_k[1] * (1 - j), c_k[1] * j])
-                rhs.append(resid[0, j])
-                rhs.append(resid[1, j])
-        if not rows:
-            continue
-        rows = np.asarray(rows)
-        rhs = np.asarray(rhs)
-        # Fronto prior: damping rows scaled to a fraction of member leverage.
-        lam = WRITER_FRONTO_LAM * np.sqrt((rows**2).sum() / max(len(rows), 1))
-        rows = np.vstack([rows, [[lam, 0.0], [0.0, lam]]])
-        rhs = np.concatenate([rhs, [0.0, 0.0]])
-        b_z = np.linalg.lstsq(rows, rhs, rcond=None)[0]
-        # Obliquity cap: tan(tilt) = |b_z| / (the in-plane scale of the
-        # reference right-inverse) — z_r/f for the pinhole, d_r/f (the radial
-        # singular value of the equidistant map's inverse) for the fisheye arm.
-        b_norm = np.linalg.norm(b_z)
-        max_bz = tan_cap * scale_ref
-        if b_norm > max_bz:
-            b_z *= max_bz / b_norm
-        if fisheye_frames:
-            b_map = r_ref.T @ (b_perp + np.outer(n_ref, b_z))
-        else:
-            b_map = r_ref.T @ np.vstack(
-                [scale_ref * np.eye(2) + np.outer(p_r, b_z), b_z[None, :]]
-            )
-        # The tilt solve above determines the surfel's NORMAL and nothing else.
-        # The frame itself is a SQUARE: a SIFT detection is a round region of the
-        # image, so the surface element it seeds is a square patch that
-        # orientation may TILT but nothing may DISTORT.  Foreshortening is the
-        # projection's business — it belongs in the render, not in the stored
-        # frame.  (b_map's own two columns are a sheared, anisotropic
-        # parallelogram: they carry the tilt's foreshortening inside the extents.
-        # Storing those made the seed's patches stretched — median |u|/|v| 2.6 on
-        # 20240614_224422531 with 22% beyond 4x — and worse, `refine_normals`
-        # later re-solves the normal to near-fronto while KEEPING the extents, so
-        # the patch ends up facing the camera and still stretched: the measured
-        # tilt is 0.8-7.6 deg median across the fleet while the elongation stays.)
-        n3 = np.cross(b_map[:, 0], b_map[:, 1])
-        norm = np.linalg.norm(n3)
-        if norm < 1e-12:
-            continue
-        n3 /= norm
-        cam_c = -r_ref.T @ tvec_col[i_ref]
-        if np.dot(n3, cam_c - x_pt) < 0:
-            n3 = -n3  # front-facing; the frame below is built around the normal
-        # In-plane u: the reference image's x direction projected onto the plane.
-        # This keeps the upright-bitmap convention structural rather than
-        # corrective — bitmap columns run along reference-image x, and
-        # v = n x u then comes out along -image-y, which is exactly what the
-        # raster's row reversal (rows step along -v) expects.
-        ax = r_ref.T @ np.array([1.0, 0.0, 0.0])
-        u3 = ax - np.dot(ax, n3) * n3
-        nu = np.linalg.norm(u3)
-        if nu < 1e-9:  # plane edge-on to image x: fall back to image y
-            ay = r_ref.T @ np.array([0.0, 1.0, 0.0])
-            u3 = ay - np.dot(ay, n3) * n3
-            nu = np.linalg.norm(u3)
-            if nu < 1e-9:
-                continue
-        u3 /= nu
-        v3 = np.cross(n3, u3)  # u x v == n exactly, for a unit u perpendicular to n
-        # ONE scalar extent: the detection's fronto world size at the reference
-        # view, taken from the camera itself in the batch above (`ext_all`).
-        # b_map's own fronto case (b_z = 0) is r_ref^T (z/f) I, so a detection of
-        # r_px reference pixels spans exactly the camera's own
-        # `pixel_radius_to_world` at that point — the same detection-time
-        # quantity the duplicate collapse sizes its radius from, now the surfel's
-        # only size parameter.  Under the equidistant map that is the RANGE form
-        # (r_px pixels subtend r_px / f radians everywhere, spanning
-        # r_px * d_ref / f at range d_ref); the optical-axis form is that times
-        # cos(theta_ref), which shrinks the patch two-fold at 60 deg off axis and
-        # to nothing at 90 — a zero-extent frame is written as NO patch at all
-        # (`PatchCloud.from_halfvec_arrays` drops a zero `u` row).
-        ext = float(ext_all[p])
-        half_u[p], half_v[p], normals[p] = u3 * ext, v3 * ext, n3
-
-    # COLMAP -> canonical for the direction quantities (same W as the points).
-    half_u = np.asarray(world_rotate_w(half_u), dtype=np.float32)
-    half_v = np.asarray(world_rotate_w(half_v), dtype=np.float32)
-    normals = np.asarray(world_rotate_w(normals), dtype=np.float32)
-
-    cloud = PatchCloud.from_halfvec_arrays(half_u, half_v, positions_xyzw)
-    recon = recon.clone_with_changes(
-        feature_source="embedded_patches",
-        keypoints_xy=keypoints_xy,
-        image_file_hashes=image_file_hashes,
-        normals=normals,
-        patches=cloud,
-    )
     recon.save(out_path)
-    n_patched = int(np.count_nonzero(np.linalg.norm(half_u, axis=1) > 0))
     if not quiet:
-        print(
-            f"\nwrote {out_path} ({len(alive)} points, {int(obs_counts.sum())} obs, "
-            f"{recon.feature_source}, {n_patched} warp-derived patch frames)"
-        )
+        print(f"\nwrote {out_path} ({len(alive)} points, release-grade)")
+
     # `alive` maps output point index -> source cluster index; `posed_img` maps
     # output image index -> data image index (the writer keeps only posed
     # frames). The seed finalization maps refined points/views back through them.
