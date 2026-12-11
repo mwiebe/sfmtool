@@ -74,6 +74,7 @@ from sfmtool.reconstruction import select_point_subset_of_tracks
 # the same functions the writers do, so there is a single state to reason about.
 # `seed_camera` imports nothing from here, so the dependency runs one way.
 import seed_camera
+import seed_cover
 
 WS = Path(sys.argv[1] if len(sys.argv) > 1 else "e_seoul_ws")
 _T0 = time.perf_counter()
@@ -3713,7 +3714,7 @@ def capture_floors(blocks):
 
 
 @timed("relax_far_layers")
-def relax_far_layers(rung, data_full, layers=None):
+def relax_far_layers(rung, data_full, layers=None, opts=None):
     """THE RELAXATION RUNG: a finite sibling for every rotation-only member.
 
     A rotation-only member claims bearing without range, and the observations
@@ -3736,7 +3737,8 @@ def relax_far_layers(rung, data_full, layers=None):
 
     ``layers`` names which far-field members to relax, defaulting to every one
     the rung holds; a driver that builds far layers a round at a time relaxes
-    that round's own."""
+    that round's own, and ``opts`` the chain's options, defaulting to the
+    environment's."""
     import seed_candidate_eval as EV
     import seed_relax
     from seed_relax import release as RELEASE, timing as RELAX_TIMING
@@ -3744,7 +3746,7 @@ def relax_far_layers(rung, data_full, layers=None):
     # The chain reports each of its stages, and each adjustment inside them, to
     # whoever asks; this run's collector is who asks.
     RELAX_TIMING.install(add_timing)
-    opts = seed_relax.options()
+    opts = seed_relax.options() if opts is None else opts
     by_idx = {int(h["idx"]): h for h in rung.hypotheses}
     idx = len(rung.hypotheses)
     t0 = elapsed()
@@ -5046,6 +5048,150 @@ def capture_far_layer(rung, far_idx, data_full, f_rot, f_src):
     return cap_far
 
 
+@timed("relax_cover")
+def cover_layers(rung, data_full, f_rot, f_src):
+    """The covisibility cover's members (``seed_cover``): one rotation-only
+    layer per neighbourhood, fit on that neighbourhood's group-local
+    re-admission, each relaxed up to the fill-in.
+
+    The cover is taken on the PRE-cut selection's covisibility, not the coarse
+    admission's: the coarse cut is a budget for the solve, and on a capture of
+    hundreds of images it leaves a few tens of observations per image, too few
+    for "the most covisible images" to mean much.
+
+    The members are taken back off the rung's layer lists once relaxed, so the
+    evaluation battery measures exactly the set it measures without the cover
+    and its capture floors do not move.  Returns ``{relaxed idx: rotation-only
+    idx}``."""
+    import dataclasses as _dc
+
+    import seed_relax
+    from sfmtool.matching import ClusterCovisibility
+
+    counts = np.asarray(ClusterCovisibility.from_matches(rung.handle).counts)
+    assert len(counts) == data_full["n_img"], "cover graph and image table differ"
+    groups, uncovered = seed_cover.covisibility_cover(counts)
+    print(
+        f"\n=== covisibility cover: {len(groups)} neighbourhoods "
+        f"(sizes {[len(g) for g in groups]}), {len(uncovered)} images uncovered "
+        f"[{elapsed():.1f}s] ==="
+    )
+    n_far, n_rel = len(rung.far_layers), len(rung.relaxed_layers)
+    for k, g in enumerate(groups):
+        idx = len(rung.hypotheses)
+        d = rung.local_admission(g) or data_full
+        built = rotation_only_hypothesis(
+            rung, idx, d, float(f_rot), f_src, scope="cover", images=g
+        )
+        if built is not None:
+            rung.hypotheses[-1]["cover"] = {
+                "group": k,
+                "centre": int(g[0]),
+                "images": [int(i) for i in g],
+            }
+    relax_far_layers(
+        rung,
+        data_full,
+        layers=rung.far_layers[n_far:],
+        opts=_dc.replace(seed_relax.options(), stop_before_fill=True),
+    )
+    by_idx = {int(h["idx"]): h for h in rung.hypotheses}
+    relaxed = {
+        int(rl["idx"]): int(by_idx[int(rl["idx"])]["paired_with"])
+        for rl in rung.relaxed_layers[n_rel:]
+    }
+    del rung.far_layers[n_far:]
+    del rung.relaxed_layers[n_rel:]
+    return relaxed
+
+
+def _write_merged(*args):
+    """``seed_cover.write_merged``, as a release writer: the path written, or
+    None with a one-line warning."""
+    try:
+        seed_cover.write_merged(*args)
+        return args[-2]
+    except Exception as exc:  # noqa: BLE001 -- a prototype never kills the run
+        print(f"  [merged release FAILED: {type(exc).__name__}: {exc}]")
+        return None
+
+
+@timed("merge_cover")
+def merge_cover(rung, win, cover):
+    """Chain the cover's relaxed members onto the pick ``win`` and commit the
+    result as a ``merged`` member (``seed_cover.merge_members``).  It is not
+    qualified and the rank never reads it."""
+    from sfmtool.reconstruction import SfmrReconstruction
+
+    by_idx = {int(h["idx"]): h for h in rung.hypotheses}
+    pick_file = by_idx[int(win)].get("release_file")
+    files = {
+        i: rung.stage / by_idx[i]["release_file"]
+        for i in cover
+        if by_idx[i].get("release_file")
+    }
+    if pick_file is None:
+        print("cover merge: the pick has no release; nothing merged")
+        return
+    pick_path = rung.stage / pick_file
+    pick = seed_cover.poses(SfmrReconstruction.load(str(pick_path)))
+    members = {
+        i: seed_cover.poses(SfmrReconstruction.load(str(p))) for i, p in files.items()
+    }
+    names, C, R, accepted, rejected = seed_cover.merge_members(pick, members)
+
+    def rec(a):
+        return (
+            None if a is None else {k: v for k, v in a.items() if k not in ("Q", "t")}
+        )
+
+    idx = len(rung.hypotheses)
+    tool_options = {
+        "hypothesis_index": str(idx),
+        "structure_model": "merged",
+        "merged_from": str(int(win)),
+        "qualified": "False",
+    }
+    posed = np.zeros(len(rung.names), bool)
+    for i in [int(win), *(i for i, _ in accepted)]:
+        posed[by_idx[i]["posed_frames"]] = True
+    pick_h = by_idx[int(win)]
+    res = {
+        "f_released": float(pick_h["f"]),
+        "inl": float(pick_h["inlier_pct"]) / 100.0,
+        "posed": posed,
+        "reach": capture_reach(np.nonzero(posed)[0]),
+        "flags": ["merged"],
+        "kept": len(names),
+        "spread": 0.0,
+    }
+    commit_hypothesis(
+        rung,
+        idx,
+        res,
+        lambda out: _write_merged(
+            pick_path, files, names, C, R, accepted, out, tool_options
+        ),
+        model="merged",
+        extra={
+            "merged_from": int(win),
+            "n_images": len(names),
+            "n_images_pick": len(pick[0]),
+            "accepted": [
+                {"idx": int(i), "paired_with": cover[i], **rec(a)} for i, a in accepted
+            ],
+            "rejected": {str(i): rec(a) for i, a in rejected.items()},
+            "evaluation": {"enabled": False, "reason": "merged member"},
+        },
+    )
+    print(
+        f"hypothesis {idx} committed: merged from h{win} and "
+        f"{len(accepted)} of {len(files)} cover members "
+        f"({[i for i, _ in accepted]}), {len(pick[0])} -> {len(names)} images, "
+        f"flags merged, qualified False [{elapsed():.1f}s]"
+    )
+
+
 def write_evolution(ctx, rung, win, n_qual, budget=CANDIDATE_BUDGET, **extra):
     """The run's evolution record: what the capture was, what the referee said,
     and where the rank put the set."""
@@ -5140,7 +5286,16 @@ def main():
     # rung 1's LAST exploration phase, because it needs the far layers' arrays
     # (which the battery clears), and because a member measured before the
     # relaxation would be measured on rotations the relaxation moves.
-    if relax_on():
+    #
+    # THE COVISIBILITY COVER (prototype, ``SFMTOOL_RELAX_COVER=1``): rotation-
+    # only members over a greedy cover of the capture's covisibility graph,
+    # relaxed up to the fill-in, take the relaxation's place; the layers above
+    # stay committed but are not relaxed.  The merge into the pick runs after
+    # the evaluation battery, which never sees the cover's members.
+    cover = None
+    if seed_cover.cover_on():
+        cover = cover_layers(rung, data_full, f_rot, f_src)
+    elif relax_on():
         relax_far_layers(rung, data_full)
 
     # THE RANK.  The recorded order of the set: qualified first, commit order
@@ -5172,6 +5327,8 @@ def main():
     # how far each candidate stands from its rivals where they overlap --
     # rides in the same block.
     attach_evaluation(rung, hyps, data_full, f_vote)
+    if cover is not None:
+        merge_cover(rung, win, cover)
     path = write_candidate_solves(rung, win, f_vote, None if vote is None else vote[1])
     n_rel = sum(1 for h in rung.hypotheses if h["release_file"] is not None)
     print(

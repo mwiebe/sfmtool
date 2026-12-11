@@ -76,12 +76,16 @@ class Options:
     ``0`` meaning no count at all: a ring then admits its whole band, which is
     the population the band already states.  ``knots_fisheye`` and
     ``knots_pinhole`` are the late release's knot counts, one per radial
-    chart."""
+    chart.  ``stop_before_fill`` skips the fill-in, the single-measurement
+    reconciliation and the hand-over, so the member keeps its own admission
+    and goes straight to the late release, the re-estimate and the depths;
+    the covisibility cover (``seed_cover``) relaxes its members this way."""
 
     ring_cap: int = 0
     knots_fisheye: int = DEFAULT_KNOTS_FISHEYE
     knots_pinhole: int = DEFAULT_KNOTS_PINHOLE
     trace: bool = False
+    stop_before_fill: bool = False
 
 
 def _int_env(name, default):
