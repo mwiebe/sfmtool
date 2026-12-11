@@ -2099,7 +2099,7 @@ def far_field_fit(obs_c, obs_i, u, n_img, n_cl, f, image_count, images=None):
     )
 
 
-def ray_rotation_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
+def rotation_core_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     """The rotation core's FAR-FIELD ROTATION EDGES: for each of the best-covisible
     image pairs, the rotation that explains its correspondences as a pure
     turn of unit rays, with the count that supports it.
@@ -2262,7 +2262,7 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     Returns ``rotation_core``'s tuple (inlier fraction, parallax, rvec, tvec,
     points, posed mask, median inlier fraction), or None."""
 
-    found = ray_rotation_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs)
+    found = rotation_core_edges(obs_c, obs_i, u, n_img, n_cl, f, max_pairs)
     if found is None:
         return None
     index, pairs, edges = found
