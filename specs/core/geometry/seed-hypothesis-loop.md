@@ -46,8 +46,7 @@ the referee's observation arrays carry it too. The order a file lists
 members in is therefore never read by a solver:
 
 - a stage that takes one observation per cluster as its reference ray
-  (the rotation-only layers, the ladder's far-field reading, and
-  `core_parallax`, which measures each point's widest angle from that ray)
+  (`core_parallax`, which measures each point's widest angle from that ray)
   takes the stored reference member when its frame is posed, and otherwise
   the posed member of lowest image index;
 - the bundle adjustments, which stop at an evaluation cap and sum their
