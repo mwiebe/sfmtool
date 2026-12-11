@@ -29,7 +29,7 @@ The battery is:
 THE BATTERY NEVER ALTERS THE RUN.  It reads the member's finished arrays,
 writes nothing but manifest and evolution fields, and draws every random sample
 from its own fixed seeds, so a released `.sfmr` is byte-identical whether the
-battery ran or not.  `SFMTOOL_SEED_EVAL=0` turns the whole thing off.
+battery ran or not.
 
 Every channel reports whether it could be measured.  An unmeasurable reading
 carries its reason and is never silently dropped, and a reading taken below a
@@ -40,7 +40,6 @@ basenames collide across rig sensor directories.
 
 import itertools
 import math
-import os
 import time
 
 import numpy as np
@@ -202,11 +201,6 @@ ROT_PARALLAX_MAJORITY = 0.5
 #: over hundreds of frames offers millions; the residual distribution does not
 #: need them.
 WARP_MAX_PAIRS = 100000
-
-
-def eval_on():
-    """Whether the battery runs (``SFMTOOL_SEED_EVAL=0`` turns it off)."""
-    return (os.environ.get("SFMTOOL_SEED_EVAL", "1") or "1").strip() != "0"
 
 
 # ── Small shared numerics ───────────────────────────────────────────────────
@@ -3611,8 +3605,3 @@ def evaluate(members, f_vote, pair_obs=None, floors=None, images=None):
         floors.get("rot_support_spread_bar"),
     )
     return blocks
-
-
-def disabled_block():
-    """The block a member carries when the battery is switched off."""
-    return {"enabled": False, "reason": "SFMTOOL_SEED_EVAL=0"}

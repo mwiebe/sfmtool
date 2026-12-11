@@ -4507,9 +4507,7 @@ def seed_module(workspace):
 
     That module reads the workspace off ``sys.argv`` at import and every stage
     below reads it out of the module global, so the binding is made for the
-    import and then restated on the module.  ``REF`` -- the reference solve the
-    default driver compares a release against -- has no argument here, and is
-    cleared rather than left holding whatever stood in argv's second slot."""
+    import and then restated on the module."""
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
         sys.path.insert(0, here)
@@ -4520,7 +4518,6 @@ def seed_module(workspace):
     finally:
         sys.argv = argv
     FS.WS = Path(workspace)
-    FS.REF = None
     return FS
 
 
@@ -4663,7 +4660,7 @@ def drive(workspace, gates=None, budget=None, capture_frames=None):
     # the same capture-level pair graph, not against a graph that shrinks with
     # the complement.
     t_eval = FS.elapsed()
-    pair_obs = FS.eval_pair_obs(rung, ctx.data_full) if EV.eval_on() else None
+    pair_obs = FS.eval_pair_obs(rung, ctx.data_full)
     # Where a round's trial trims are written.  Beside the staging directory,
     # never inside it, so nothing a round tried can reach the product.
     scratch = rung.stage.parent / (rung.stage.name + ".rounds")
@@ -4676,7 +4673,7 @@ def drive(workspace, gates=None, budget=None, capture_frames=None):
         """Measure a round's new members, or record why the battery could
         not."""
         nonlocal floors, eval_error
-        if pair_obs is None or eval_error is not None:
+        if eval_error is not None:
             return
         try:
             got, mem = FS.measure_members(
@@ -4840,18 +4837,14 @@ def drive(workspace, gates=None, budget=None, capture_frames=None):
     # PEERS AND THE SUMMARY, over the final set: peer corroboration is each
     # member against its rivals, so it can only be taken once nothing more is
     # coming.
-    if pair_obs is not None and eval_error is None:
+    if eval_error is None:
         FS.finish_evaluation(
             rung, ctx.hyps, blocks, FS.peer_records(ctx.hyps), f_vote, t_eval
         )
         FS.write_member_arrays(rung.stage, measured)
     else:
         for h in rung.hypotheses:
-            h["evaluation"] = (
-                {"enabled": True, "error": eval_error}
-                if eval_error
-                else EV.disabled_block()
-            )
+            h["evaluation"] = {"enabled": True, "error": eval_error}
 
     # THE FINAL VERDICTS, taken on the finished evidence and written into the
     # product: `rung2.json` beside the manifest, and a trimmed member's core
