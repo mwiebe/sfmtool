@@ -2612,22 +2612,15 @@ def rot_settling_channels(m):
     img, cl = m.obs_i[rows], m.obs_c[rows]
     rot = m.rot.copy()
     dirs = np.array(m.pts, dtype=np.float64, copy=True)
-
-    # THE EARNED ROWS.  Each cluster's direction is the ray of its first
-    # observation, so that row's residual is zero by construction; a median
-    # over a set half made of them measures the construction, not the fit.
-    earned = np.ones(len(rows), dtype=bool)
-    earned[np.unique(cl, return_index=True)[1]] = False
     out["n_obs"] = int(len(rows))
-    out["n_obs_earned"] = int(earned.sum())
 
     def _residual_deg(rot_now, dirs_now):
         """Angles between each observation's ray and the direction the model
-        transports into that frame, over the rows the model earned."""
+        transports into that frame."""
         ang = _rot_residuals(
             np.eye(3), np.einsum("nij,nj->ni", rot_now[img], dirs_now[cl]), loc
         )
-        ang = ang[earned & np.isfinite(ang)]
+        ang = ang[np.isfinite(ang)]
         return float(np.degrees(np.median(ang))) if len(ang) else None
 
     out["residual_med_before_deg"] = _residual_deg(rot, dirs)

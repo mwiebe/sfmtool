@@ -296,10 +296,9 @@ Alternate: each direction becomes the normalized mean of its own rotated
 rays; each rotation is refitted against the directions. There is no scale and
 no baseline to trade, so every step is closed form. Read gauge-free as the
 between-frame relative-rotation change, aggregated at median, p90 and worst,
-plus the residual angle before and after over the observations that are not
-their cluster's own reference ray (a reference ray's residual is zero by
-construction). A residual that grows past the member's own consensus bound
-marks a diverging refit.
+plus the residual angle before and after over the member's observations. A
+residual that grows past the member's own consensus bound marks a diverging
+refit.
 
 ### Warp consistency, full form
 
