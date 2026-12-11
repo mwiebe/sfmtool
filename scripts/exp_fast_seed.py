@@ -2139,14 +2139,18 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
         edges into absolute rotations (core's ``average_rotations``, weighted
         by inlier counts) with that pair's rotation added as an edge that
         outweighs all the others together, so the tree takes it first and the
-        chordal mean keeps the skeleton close to the baseline; then re-gauge
-        so the pair's first image has the identity rotation;
+        chordal mean keeps the skeleton close to the baseline, over the
+        component of the edge graph that pair is in; then re-gauge so the
+        pair's first image has the identity rotation;
       * triangulate, and grow the remaining skeleton images by ROTATION-LOCKED
         resection — the native `resect_translation`, whose ray-space rows are
         camera-model-agnostic.
 
     Returns ``rotation_core``'s tuple (inlier fraction, parallax, rvec, tvec,
     points, posed mask, median inlier fraction), or None."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+
     from sfmtool.geometry import (
         average_rotations,
         covisible_image_pairs,
@@ -2188,13 +2192,26 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
         return None
     _key, sa, sb, pose = seed_pair
     weights = found["inlier_counts"].astype(np.float64)
+    edge_pairs = np.vstack([found["image_pairs"], [[sa, sb]]]).astype(np.int64)
+    edge_rots = np.concatenate([found["rotations"], pose["rot"][None]])
+    edge_weights = np.append(weights, weights.sum())
+    # ``average_rotations`` keeps the largest component, so it is given only
+    # the gauge pair's: the skeleton is the component the gauge chains into.
+    _n, label = connected_components(
+        sparse.coo_matrix(
+            (np.ones(len(edge_pairs)), (edge_pairs[:, 0], edge_pairs[:, 1])),
+            shape=(n_img, n_img),
+        ),
+        directed=False,
+    )
+    keep = label[edge_pairs[:, 0]] == label[sa]
     avg = average_rotations(
-        np.vstack([found["image_pairs"], [[sa, sb]]]).astype(np.uint32),
-        np.concatenate([found["rotations"], pose["rot"][None]]),
-        weights=np.append(weights, weights.sum()),
+        np.ascontiguousarray(edge_pairs[keep], dtype=np.uint32),
+        np.ascontiguousarray(edge_rots[keep]),
+        weights=np.ascontiguousarray(edge_weights[keep]),
     )
     posed_idx = np.asarray(avg["image_indexes"], dtype=np.int64)
-    if sa not in posed_idx or len(posed_idx) < 3:
+    if len(posed_idx) < 3:
         return None
     rots = np.asarray(avg["rotations"])
     rots = rots @ rots[np.searchsorted(posed_idx, sa)].T
