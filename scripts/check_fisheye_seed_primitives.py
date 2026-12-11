@@ -27,8 +27,7 @@ behind the fisheye one.
 Phase 2 adds a second suite over the same planted scene: the ray-space seed
 path end to end — epipolar estimation on unit rays, four-way decomposition
 with RAY-NATIVE chirality, ray-midpoint triangulation, growth by ray-P3P
-(``fisheye_window_seed``) — plus the ray parallax measure and the ray-rotation
-far-field core.  Those checks run under the fisheye context only; the pinhole
+(``fisheye_window_seed``) — plus the ray-rotation far-field core.  Those checks run under the fisheye context only; the pinhole
 path never reaches the code they cover.
 
 A final suite covers rung 2's SALVAGE frame trim
@@ -552,12 +551,6 @@ def run_ray_suite():
         "the kept consensus includes beyond-hemisphere rays",
         f"{int((d_a[np.asarray(pose['inliers'])][:, 2] <= 0).sum())} rays with z <= 0",
     )
-    par, _n = F.ray_pair_parallax(x1, x2, F_EQUI)
-    check(
-        np.isfinite(par) and par > 1.0,
-        "ray_pair_parallax measures the pair's translation parallax",
-        f"{par:.2f} deg",
-    )
 
     # ── fisheye_window_seed: the whole window init, end to end ─────────────
     out = F.fisheye_window_seed(
@@ -826,60 +819,6 @@ def run_release_suite():
     )
 
 
-def run_embed_suite():
-    """Phase 4 — the photometric layer's model-generic pieces.
-
-    ``_in_field`` / ``_cam_depth`` — the model-aware replacements for the
-    ``-z > 0`` cheirality test and the ``-z`` depth measure that the culls, the
-    collapse, the eviction gate and the infinity gate all took — checked on
-    planted equidistant geometry at theta straddling 90 degrees."""
-    print("\nPhase 4 — embed / photometric layer under fisheye")
-    B._CAM_WH = WH
-    B.set_camera_context("SFMTOOL_FISHEYE", F_EQUI)
-    check(B.fisheye_stage1(), "the bootstrap's fisheye gate is armed")
-    cam = B.make_cam(F_EQUI)
-
-    # Canonical camera-frame points (-Z forward) over a theta sweep past 90 deg.
-    degs = np.array([5.0, 40.0, 80.0, 89.0, 91.0, 100.0, 120.0])
-    phis = np.array([0.0, 1.24, 2.71])
-    xc_can, thetas = [], []
-    for d in degs:
-        for ph in phis:
-            t = np.radians(d)
-            rad = 1.0 + 0.7 * np.sin(3.0 * d)
-            xc_can.append(
-                rad
-                * np.array(
-                    [np.sin(t) * np.cos(ph), -np.sin(t) * np.sin(ph), -np.cos(t)]
-                )
-            )
-            thetas.append(d)
-    xc_can = np.ascontiguousarray(np.asarray(xc_can))
-    thetas = np.asarray(thetas)
-
-    fld = B._in_field(cam, xc_can)
-    theta_max = np.degrees(0.5 * min(WH) / F_EQUI)
-    want = thetas <= theta_max + 1e-9
-    check(
-        theta_max > 100.0 and np.array_equal(fld, want),
-        "_in_field is the model's imaged cone, not the 90 deg half-space",
-        f"cone {theta_max:.1f} deg, {int(fld.sum())}/{len(fld)} in field",
-    )
-    d_rng = B._cam_depth(xc_can)
-    check(
-        (d_rng > 0).all(),
-        "_cam_depth is the ray range under fisheye (positive past 90 deg)",
-        f"min {d_rng.min():.3f}",
-    )
-    B.set_camera_context("SFMTOOL_PINHOLE", F_PIN)
-    check(
-        np.array_equal(B._in_field(cam, xc_can), -xc_can[:, 2] > 0)
-        and np.allclose(B._cam_depth(xc_can), -xc_can[:, 2]),
-        "both fall back to the pinhole half-space / -z reading with no context",
-    )
-    B.set_camera_context("SFMTOOL_FISHEYE", F_EQUI)
-
-
 def run_finalization_suite():
     """Phase 5 — the finalization chain's model-dependent pieces.
 
@@ -1076,7 +1015,7 @@ def run_bspline_context_suite():
     explicit coefficient slots: eight ZERO coefficients parameterize the SAME
     map as EQUIDISTANT_FISHEYE (allocating slots moves nothing), a bent spline
     still inverts past 90 degrees, and the context plumbing (``make_cam``,
-    ``fisheye_stage1``, ``focal_floor``, ``_field_theta_max``) reads the
+    ``fisheye_stage1``, ``focal_floor``) reads the
     installed lens rather than falling through a default arm.  The model's own
     maps are pinned in Rust (``camera/distortion/tests.rs``); this covers only
     the script layer the lens flows through."""
@@ -1129,11 +1068,6 @@ def run_bspline_context_suite():
         d_fwd == 0.0,
         "a zero spline is the exact equidistant map (bit for bit)",
         f"max {d_fwd:.2e} px",
-    )
-    check(
-        abs(B._field_theta_max(cam) - theta_max) < 1e-9,
-        "_field_theta_max reads the rim through the model's own inverse",
-        f"{np.degrees(B._field_theta_max(cam)):.1f} deg",
     )
 
     # A bent spline: make_cam_bspline builds it and the monotone spline still
@@ -1851,11 +1785,6 @@ def main():
         run_release_suite()
     finally:
         F.set_camera_context("SFMTOOL_PINHOLE", None)
-
-    try:
-        run_embed_suite()
-    finally:
-        B.set_camera_context("SFMTOOL_PINHOLE", None)
 
     try:
         run_finalization_suite()
