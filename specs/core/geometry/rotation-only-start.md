@@ -303,80 +303,47 @@ the same, and the averaging of 1,000 images over 2,994 noisy edges 3.7 ms
 
 ### The seed prototype's rotation-only member
 
-The seed prototype's `rotation_only_hypothesis`, in `scripts/exp_fast_seed.py`
-on the seed work's branch, builds a rotation-only member from its own pair
-rotations: `ray_rotation_floors` and `ray_rotation_edges` pick its
-best-covisible pairs and fit `fit_ray_rotation` on their rays, which works
-for a fisheye, with each pair's inlier count beside its rotation; a
-maximum-consensus spanning tree chains them into a rotation per image; and
-each cluster's direction is read off the posed rays. On these calls it is:
+The seed prototype's `far_field_fit`, in `scripts/exp_fast_seed.py` on the
+seed work's branch, is the far-field reading behind its rotation-only members
+(`rotation_only_hypothesis`) and behind the far-field evidence its ladder
+ranks attempts by. It is these calls:
 
 ```python
-cov = covisible_image_pairs(obs_c, obs_i, obs_uv, progress=progress)
+m = ...                                 # the observations of the layer's frames
+cov = covisible_image_pairs(obs_c[m], obs_i[m], obs_uv[m])
 cand = rotation_edge_candidates_by_shared_clusters(**cov, image_count=n_img)
 floor = cand["min_shared_clusters"]
 found = ray_rotation_edges([cam], np.zeros(n_img, np.uint32),
-                           obs_c, obs_i, obs_uv, cand["image_pairs"],
-                           min_inliers=max(6, min(20, floor // 2)),
-                           progress=progress)
+                           obs_c[m], obs_i[m], obs_uv[m], cand["image_pairs"],
+                           min_inliers=max(6, min(20, floor // 2)))
 avg = average_rotations(found["image_pairs"], found["rotations"],
-                        weights=found["inlier_counts"].astype(float),
-                        progress=progress)
+                        weights=found["inlier_counts"].astype(float))
 fit = fit_rotation_only([cam], np.zeros(n_img, np.uint32),
                         avg["image_indexes"], avg["rotations"],
-                        obs_c, obs_i, obs_uv, 2.0, progress=progress)
+                        obs_c, obs_i, obs_uv, 2.0)
 dirs = fit["bearings"]                  # its per-cluster directions
-keep = ~fit["refused"] & ~np.isnan(fit["residuals_px"])
-                                        # its membership mask: posed, not refused
+keep = fit["residuals_px"] < 2.0        # its membership mask: posed, not refused
 ```
 
 with `obs_c` nondecreasing, `cam` the prototype's camera at its focal
-`f_rot`, and `n_img` its image table's length (a group layer passes its
-group's image count). The rule's defaults are the prototype's capture-scope
-settings: a budget of `max(120, 4 n)` pairs and a shared-cluster floor read
-off the budget's rank and clamped to `[8, 30]`. The ray edges' defaults are
-its constants: an angular bound of 3 px over the focal, at most 600
-correspondences a pair by an even stride, 256 samples, seed 0, and the
-inlier floor of `max(6, min(20, floor / 2))` that `ray_rotation_floors`
-derives, passed in. On the nine tracked test-data `.sfmr` files, with their
-tracks read as clusters and their first camera for every image, the
-candidate pairs, the floor, and every edge's images, rotation and inlier
-count match the prototype's `ray_rotation_edges` bit for bit, at both its
-capture-scope settings and its fixed ones (120 pairs, floors 30 and 20).
+`f_rot`, and `n_img` its image table's length (a group layer passes, as
+`image_count`, the count of its group's images that have observations). A
+member needs three posed images. The rule's defaults are the prototype's
+capture-scope settings: a budget of `max(120, 4 n)` pairs and a
+shared-cluster floor read off the budget's rank and clamped to `[8, 30]`. The
+ray edges' defaults are its constants: an angular bound of 3 px over the
+focal, at most 600 correspondences a pair by an even stride, 256 samples,
+seed 0, and the inlier floor of `max(6, min(20, floor / 2))`, passed in. On
+the nine tracked test-data `.sfmr` files, with their tracks read as clusters
+and their first camera for every image, the candidate pairs, the floor, and
+every edge's images, rotation and inlier count matched those of the
+prototype's own edge builder bit for bit, at both its capture-scope settings
+and the fixed ones its rotation core still uses (120 pairs, floors 30 and
+20), before the prototype's member moved onto these calls.
 
-What remains different is downstream of the edges, and in two corners of
-the input:
-
-- **The rotations per image.** The prototype chains a maximum-consensus
-  spanning tree by Kruskal's order (edges by inlier count descending, ties in
-  edge order), rooted at the lowest image of its largest component, and
-  takes the tree's rotations as they are. `average_rotations` with the
-  inlier counts as weights grows a maximum-weight spanning tree in Prim's
-  order from the image with the largest summed weight, and then averages
-  over every edge. Both trees are maximum-weight; they differ only where
-  weights tie, and the root changes only the world frame. The averaging moves
-  every rotation off the tree's toward the edges it did not use.
-- **The directions.** The prototype takes each cluster's direction from the
-  world ray of its reference observation, which fits that observation
-  exactly; `fit_rotation_only` takes the mean viewing direction, so every
-  observation's residual is a measurement and a cluster seen twice is refused
-  only once its two rays are about twice the bound apart. The relaxation
-  that reads the member computes its angular bound from the focal itself, so
-  it reads nothing from the member that these calls do not give.
-- **The cheirality test.** For a pinhole camera the prototype refuses a
-  direction behind the camera by the sign along the principal point's ray;
-  `fit_rotation_only` refuses `z ≥ 0` in the canonical frame, the same test
-  for a camera whose principal point is its image centre.
-- **Fewer than two candidate pairs.** The prototype's edge builder gives up
-  below two candidate pairs. The rule returns the one pair, and its edge
-  poses two images, which the prototype's member also refuses (it needs
-  three).
-- **An image that observes a cluster twice.** The prototype's pair
-  correspondences keep the image's first observation of it
-  (`numpy.intersect1d`); these calls keep its last.
-- **A pixel with no ray.** The prototype's binding call raises on a pixel
-  whose ray is not finite; `ray_rotation_edges` leaves that correspondence
-  out of the fit and in the near field.
+The prototype's rotation core keeps its own edge builder and spanning tree,
+because it forces its gauge pair into the tree, which `average_rotations`
+does not take.
 
 ### Errors
 
