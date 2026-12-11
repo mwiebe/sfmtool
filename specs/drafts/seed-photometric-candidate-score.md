@@ -39,7 +39,7 @@ A candidate with a collapsed layout places each patch at a depth that fits the r
 
 ### What the frames are
 
-A release today carries no patch frames; the writer's surfel block runs only for debug snapshots. For the score to read frames, the release must build them. The source is the cluster-patches file the seed already reads: each kept member's affine shape and per-cell displacements, back-projected through the candidate's poses, give the patch's placement and, via the gated plane fit, its normal. Nothing is rendered to build a frame; rendering happens only when the score reads the views.
+A release today carries no patch frames, and the seed writer builds none. For the score to read frames, the release must build them. The source is the cluster-patches file the seed already reads: each kept member's affine shape and per-cell displacements, back-projected through the candidate's poses, give the patch's placement and, via the gated plane fit, its normal. Nothing is rendered to build a frame; rendering happens only when the score reads the views.
 
 ## Theory
 

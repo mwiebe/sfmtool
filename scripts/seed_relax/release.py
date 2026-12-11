@@ -92,7 +92,7 @@ def relaxed_arrays(result, data):
 #: Columns of the source observation dict that describe the ORIGINAL cluster
 #: set and would be read against the extended one.  Dropped rather than padded:
 #: the relaxed release is release-grade, and nothing on that path reads them.
-_STALE_KEYS = ("adm_rank", "cl_quality", "obs_warp", "obs_ref")
+_STALE_KEYS = ("adm_rank", "cl_quality")
 
 
 def relaxed_poses(result, n_images):

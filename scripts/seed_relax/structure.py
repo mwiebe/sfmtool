@@ -177,13 +177,6 @@ def reprojection(cam, rot, cen, points, at_inf, uv, slot_i, slot_c):
     return np.linalg.norm(np.asarray(uv, float) - pred, axis=1)
 
 
-def _verdict_codes():
-    """The kernel's verdict table, by name."""
-    from sfmtool.reconstruction import VERDICT_CODES
-
-    return VERDICT_CODES
-
-
 def estimate_points_verdicts(
     cam,
     quats,

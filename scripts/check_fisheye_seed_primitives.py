@@ -829,85 +829,34 @@ def run_release_suite():
 def run_embed_suite():
     """Phase 4 — the photometric layer's model-generic pieces.
 
-    Three things the finalization's embed and its culls rest on, checked on
-    planted equidistant geometry rather than inferred:
-
-    1. ``_colmap_proj_jacobian`` — the camera's own 2x3 pixel Jacobian, which
-       replaces the writer's hardcoded pinhole one when a surfel frame is
-       solved.  Checked against the projection's exact degree-0 homogeneity
-       identities (``J.x = 0``, ``J(s.x) = J(x)/s``) at theta straddling 90
-       degrees, where no image-plane form exists at all.
-    2. ``_in_field`` / ``_cam_depth`` — the model-aware replacements for the
-       ``-z > 0`` cheirality test and the ``-z`` depth measure that the culls,
-       the collapse, the eviction gate and the infinity gate all took.
-    3. The extent law.  A detection of ``r_px`` reference pixels subtends
-       ``r_px / f`` radians everywhere under ``theta = r / f``, so at range
-       ``d`` it spans ``r_px * d / f`` world units; the pinhole ``z / f`` form
-       is that times ``cos(theta)``.  The projected patch is anisotropic by
-       exactly ``theta / sin(theta)`` — the analytic periphery figure the real
-       captures are measured against."""
+    ``_in_field`` / ``_cam_depth`` — the model-aware replacements for the
+    ``-z > 0`` cheirality test and the ``-z`` depth measure that the culls, the
+    collapse, the eviction gate and the infinity gate all took — checked on
+    planted equidistant geometry at theta straddling 90 degrees."""
     print("\nPhase 4 — embed / photometric layer under fisheye")
     B._CAM_WH = WH
     B.set_camera_context("SFMTOOL_FISHEYE", F_EQUI)
     check(B.fisheye_stage1(), "the bootstrap's fisheye gate is armed")
     cam = B.make_cam(F_EQUI)
-    s_flip = np.array([1.0, -1.0, -1.0])
 
-    # Camera-frame points (COLMAP +Z forward) over a theta sweep past 90 deg.
+    # Canonical camera-frame points (-Z forward) over a theta sweep past 90 deg.
     degs = np.array([5.0, 40.0, 80.0, 89.0, 91.0, 100.0, 120.0])
     phis = np.array([0.0, 1.24, 2.71])
-    xc_col, thetas = [], []
+    xc_can, thetas = [], []
     for d in degs:
         for ph in phis:
             t = np.radians(d)
             rad = 1.0 + 0.7 * np.sin(3.0 * d)
-            xc_col.append(
+            xc_can.append(
                 rad
-                * np.array([np.sin(t) * np.cos(ph), np.sin(t) * np.sin(ph), np.cos(t)])
+                * np.array(
+                    [np.sin(t) * np.cos(ph), -np.sin(t) * np.sin(ph), -np.cos(t)]
+                )
             )
             thetas.append(d)
-    xc_col = np.ascontiguousarray(np.asarray(xc_col))
+    xc_can = np.ascontiguousarray(np.asarray(xc_can))
     thetas = np.asarray(thetas)
-    n_past = int((thetas > 90).sum())
-    check(
-        n_past >= 6, f"the Jacobian sweep reaches past 90 deg ({n_past}/{len(thetas)})"
-    )
 
-    jac = B._colmap_proj_jacobian(cam, xc_col, s_flip)
-    check(np.isfinite(jac).all(), "the Jacobian is finite at every theta")
-    # Degree-0 homogeneity: the projection depends on the ray's DIRECTION only.
-    jx = np.einsum("nij,nj->ni", jac, xc_col)
-    scale = np.linalg.norm(jac, axis=(1, 2)) * np.linalg.norm(xc_col, axis=1)
-    rel = np.abs(jx).max(axis=1) / np.maximum(scale, 1e-300)
-    check(
-        rel.max() < 1e-6,
-        "J . x = 0 (the projection is scale-free)",
-        f"max {rel.max():.2e}",
-    )
-    jac2 = B._colmap_proj_jacobian(cam, np.ascontiguousarray(2.0 * xc_col), s_flip)
-    d_hom = np.abs(jac2 - 0.5 * jac).max() / np.abs(jac).max()
-    check(d_hom < 1e-6, "J(2x) = J(x)/2", f"max rel {d_hom:.2e}")
-    # The minimum-norm right inverse exists and inverts, at every theta — this
-    # is what replaces the pinhole `(z/f)[I; 0]` in the surfel-frame solve.
-    err_inv = max(
-        float(np.abs(jac[k] @ np.linalg.pinv(jac[k]) - np.eye(2)).max())
-        for k in range(len(jac))
-    )
-    check(err_inv < 1e-8, "J . pinv(J) = I at every theta", f"max {err_inv:.2e}")
-    # ...and its null direction is the viewing ray itself.
-    null_err = 0.0
-    for k in range(len(jac)):
-        b0 = np.linalg.pinv(jac[k])
-        n = xc_col[k] / np.linalg.norm(xc_col[k])
-        null_err = max(null_err, float(np.abs(b0.T @ n).max()))
-    check(
-        null_err < 1e-8,
-        "the right inverse is orthogonal to the viewing ray",
-        f"max {null_err:.2e}",
-    )
-
-    # `_in_field` / `_cam_depth`: canonical frame (-Z forward).
-    xc_can = np.ascontiguousarray(xc_col * s_flip)
     fld = B._in_field(cam, xc_can)
     theta_max = np.degrees(0.5 * min(WH) / F_EQUI)
     want = thetas <= theta_max + 1e-9
@@ -929,49 +878,6 @@ def run_embed_suite():
         "both fall back to the pinhole half-space / -z reading with no context",
     )
     B.set_camera_context("SFMTOOL_FISHEYE", F_EQUI)
-
-    # The extent law, measured through the model rather than asserted.
-    r_px = 6.0
-    bad_ratio, aniso_err = [], []
-    for k in range(len(xc_col)):
-        p = xc_can[k]
-        d = float(np.linalg.norm(p))
-        n_hat = p / d
-        # Fronto square patch of the RANGE-rule half-size, in the tangent plane.
-        u = np.cross(n_hat, [0.0, 0.0, 1.0] if abs(n_hat[2]) < 0.9 else [1.0, 0.0, 0.0])
-        u /= np.linalg.norm(u)
-        v = np.cross(n_hat, u)
-        ext = r_px * d / F_EQUI
-        j = B._colmap_proj_jacobian(
-            cam, np.ascontiguousarray((p * s_flip)[None, :]), s_flip
-        )[0]
-        # d(u,v)/d(s,t) of the patch, in canonical world-frame offsets.
-        m = np.stack([j @ (u * ext * s_flip), j @ (v * ext * s_flip)], axis=1)
-        sv = np.linalg.svd(m, compute_uv=False)
-        t = np.radians(thetas[k])
-        ideal = t / max(np.sin(t), 1e-12)
-        # The RADIAL half-size is r_px at every theta under the range rule.
-        bad_ratio.append(abs(sv.min() / r_px - 1.0))
-        aniso_err.append(abs(sv.max() / sv.min() / ideal - 1.0))
-    check(
-        max(bad_ratio) < 1e-3,
-        "the range extent rule projects to r_px at EVERY theta",
-        f"max deviation {100 * max(bad_ratio):.3f}% over {len(bad_ratio)} samples",
-    )
-    check(
-        max(aniso_err) < 1e-3,
-        "the projected patch anisotropy is exactly theta / sin(theta)",
-        f"max deviation {100 * max(aniso_err):.3f}%; at 120 deg the ratio is "
-        f"{np.radians(120) / np.sin(np.radians(120)):.3f}",
-    )
-    # And the pinhole form the writer used shrinks by cos(theta) — the defect
-    # in one number, at the theta band the real captures actually populate.
-    shrink = np.cos(np.radians(75.0))
-    check(
-        abs(shrink - 0.2588) < 1e-3,
-        "the pinhole z/f extent rule would shrink a 75 deg patch to cos(theta)",
-        f"{100 * shrink:.1f}% of its true size",
-    )
 
 
 def run_finalization_suite():
@@ -1105,8 +1011,7 @@ def run_phase6_suite():
        ``|z|`` and an equidistant fisheye by the ray range.  Before Phase 6 the
        finite branch applied the range reading to every model, which oversizes a
        perspective patch by ``sec(theta)``.
-    2. The routing override is tri-state: only ``"0"`` refuses a confirmed
-       verdict."""
+    2. The vote's precision band has a floor inside the measured accuracy."""
     from sfmtool.patches import CameraViews, PatchCloud
 
     print("\nPhase 6 — fleet integration")
@@ -1156,13 +1061,7 @@ def run_phase6_suite():
         f"give {want_eq:.6f}",
     )
 
-    # -- 2: the routing override is tri-state -------------------------------
-    check(
-        F.fisheye_routing_override(None) is True
-        and F.fisheye_routing_override("1") is True
-        and F.fisheye_routing_override("0") is False,
-        "a confirmed verdict routes unless SFMTOOL_FISHEYE_SEED=0 refuses it",
-    )
+    # -- 2: the vote's precision band floor ---------------------------------
     check(
         F.VOTE_BAND_FLOOR_LOG > 0 and F.VOTE_BAND_FLOOR_LOG < np.log(1.05),
         "the vote's precision band has a floor inside the measured accuracy",

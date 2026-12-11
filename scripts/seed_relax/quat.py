@@ -83,36 +83,6 @@ def quat_from_rot(r):
     return q if q[0] >= 0 else -q
 
 
-def quats_from_rots(rots):
-    """``(N, 4)`` wxyz quaternions of ``(N, 3, 3)`` rotation matrices."""
-    r = np.asarray(rots, float)
-    if r.ndim == 2:
-        return quat_from_rot(r)
-    return np.stack([quat_from_rot(x) for x in r])
-
-
-def rot_from_rotvec(v):
-    """One rotation matrix from a rotation vector, by Rodrigues."""
-    v = np.asarray(v, float)
-    theta = float(np.linalg.norm(v))
-    if not (theta > 0):
-        return np.eye(3)
-    axis = v / theta
-    kx = np.array(
-        [
-            [0.0, -axis[2], axis[1]],
-            [axis[2], 0.0, -axis[0]],
-            [-axis[1], axis[0], 0.0],
-        ]
-    )
-    return np.eye(3) + np.sin(theta) * kx + (1.0 - np.cos(theta)) * (kx @ kx)
-
-
-def rots_from_rotvecs(vecs):
-    """``(N, 3, 3)`` rotation matrices from ``(N, 3)`` rotation vectors."""
-    return np.stack([rot_from_rotvec(v) for v in np.asarray(vecs, float)])
-
-
 def rotvec_from_rot(r):
     """The rotation vector of one rotation matrix.
 
