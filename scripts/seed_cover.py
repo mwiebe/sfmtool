@@ -423,8 +423,19 @@ def joint_merge(
 
 
 def _write(files, names, C, R, pts, cols, obs, out, tool_options):
-    """Write the adjusted merged set, the pick's release as the template."""
+    """Write the adjusted merged set, the pick's release as the template.
+
+    The images are written in the image name order every sfmtool writer uses,
+    not in the order the merge reached them."""
     from sfmtool.reconstruction import SfmrReconstruction
+    from sfmtool.workspace import image_name_order
+
+    perm = np.asarray(image_name_order(list(names)), dtype=np.int64)
+    new_of_old = np.empty_like(perm)
+    new_of_old[perm] = np.arange(len(perm))
+    names = [names[i] for i in perm]
+    C, R = np.asarray(C)[perm], np.asarray(R)[perm]
+    obs = dict(obs, image=new_of_old[np.asarray(obs["image"])])
 
     d = dict(files[-1])
     src = {}
