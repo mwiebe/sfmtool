@@ -193,7 +193,7 @@ with the statistics of the next section beside it. The second, drawn from
 members where the colour reading of
 [image-photometric-model.md](image-photometric-model.md) and the blur-matched
 ZNCC disagree, is folded in as
-[Measured: step 2](image-photometric-model.md#measured-step-2-2026-10-10), with
+[Pairwise colour reading](image-photometric-model.md#pairwise-colour-reading-2026-10-10), step 2, with
 the archive
 [cluster-patch-refinement-human-review-2026-10-10b.csv](../core/patch/cluster-patch-refinement-human-review-2026-10-10b.csv).
 
