@@ -5388,6 +5388,7 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
     import dataclasses as _dc
 
     import seed_relax
+    from sfmtool.fileio import read_sfmr
     from sfmtool.matching import ClusterCovisibility
     from sfmtool.reconstruction import SfmrReconstruction
 
@@ -5405,7 +5406,7 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
     )
     opts = _dc.replace(seed_relax.options(), stop_before_fill=True)
     n_far, n_rel = len(rung.far_layers), len(rung.relaxed_layers)
-    by_file, set_recs = [], []
+    by_file, set_recs, far_cov = [], [], set()
     for k, g in enumerate(sets):
         ts = elapsed()
         rec = {"set": k, "images": [int(i) for i in g]}
@@ -5421,10 +5422,18 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         if near is not None:
             by_file.append((near, "near", k))
         tf = elapsed()
+        # The far field's own set: compact, around what the near candidate
+        # posed (the walk's centre when it posed nothing), so the two fields
+        # cover the same part of the capture.
+        anchors = [int(g[0])] if near is None else rung.hypotheses[near]["posed_frames"]
+        gf = seed_pool.far_set(counts, anchors)
+        far_cov.update(int(i) for i in gf)
+        rec["far_images"] = [int(i) for i in gf]
+        d_far = rung.local_admission(gf)
         idx = len(rung.hypotheses)
         rec["far"] = None
         if rotation_only_hypothesis(
-            rung, idx, d or data_full, float(f_rot), f_src, scope="pool", images=g
+            rung, idx, d_far or data_full, float(f_rot), f_src, scope="pool", images=gf
         ):
             rec["rotation_only"] = idx
             n0 = len(rung.relaxed_layers)
@@ -5452,9 +5461,12 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
             "field": fld,
             "set": k,
             "poses": seed_cover.poses(SfmrReconstruction.load(str(path[i]))),
+            "parallax_deg": seed_pool.own_parallax(read_sfmr(str(path[i]))),
         }
         for i, fld, k in by_file
     ]
+    for c in cands:
+        c["metric"] = c["parallax_deg"] >= seed_pool.MIN_PARALLAX_DEG
     E = seed_pool.edges(cands)
     G = seed_pool.groups(cands, E)
     best = G[0] if G else None
@@ -5463,17 +5475,26 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         hf = H[int(h["idx"])].get("release_file")
         if hf:
             p = seed_cover.poses(SfmrReconstruction.load(str(rung.stage / hf)))
-            verdicts[str(int(h["idx"]))] = seed_pool.verdict(best, cands, p)
+            par = seed_pool.own_parallax(read_sfmr(str(rung.stage / hf)))
+            v = seed_pool.verdict(
+                best, cands, p, metric=par >= seed_pool.MIN_PARALLAX_DEG
+            )
+            verdicts[str(int(h["idx"]))] = dict(v, parallax_deg=par)
     record = {
         "set_size": seed_pool.SET_SIZE,
         "max_sets": seed_pool.MAX_SETS,
-        "min_rho": seed_pool.MIN_RHO,
+        "min_parallax_deg": seed_pool.MIN_PARALLAX_DEG,
+        "rotation_only_weight": seed_pool.ROTATION_ONLY_WEIGHT,
         "n_images": int(len(counts)),
         "n_linked": n_linked,
         "n_covered": int(len(covered)),
+        "n_far_covered": len(far_cov),
         "weights": seed_pool.WEIGHTS,
         "sets": set_recs,
-        "candidates": [{k: c[k] for k in ("idx", "field", "set")} for c in cands],
+        "candidates": [
+            {k: c[k] for k in ("idx", "field", "set", "parallax_deg", "metric")}
+            for c in cands
+        ],
         "edges": [
             {"a": cands[i]["idx"], "b": cands[j]["idx"], **seed_pool.record(a)}
             for (i, j), a in E.items()
@@ -5493,8 +5514,10 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         f"pool: {len(cands)} candidates "
         f"({sum(c['field'] == 'near' for c in cands)} near, "
         f"{sum(c['field'] == 'far' for c in cands)} far), {len(E)} overlapping "
-        f"pairs, {sum(a['agree_raw'] for a in E.values())} agree before the scale "
-        f"check, {sum(a['agree'] for a in E.values())} after; {len(G)} groups"
+        f"pairs, {sum(a['agree'] for a in E.values())} agree "
+        f"({sum(a['agree'] and a['rotation_only'] for a in E.values())} on rotation "
+        f"alone), {sum(not c['metric'] for c in cands)} candidates below "
+        f"{seed_pool.MIN_PARALLAX_DEG} deg of parallax; {len(G)} groups"
         + (
             ""
             if best is None
