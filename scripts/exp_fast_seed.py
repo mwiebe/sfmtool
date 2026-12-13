@@ -75,6 +75,7 @@ from sfmtool.reconstruction import select_point_subset_of_tracks
 # `seed_camera` imports nothing from here, so the dependency runs one way.
 import seed_camera
 import seed_cover
+import seed_pool
 
 WS = Path(sys.argv[1] if len(sys.argv) > 1 else "e_seoul_ws")
 _T0 = time.perf_counter()
@@ -5246,6 +5247,300 @@ def merge_cover(rung, cover):
     )
 
 
+def pool_near(rung, k, g, d, f0):
+    """The near-field candidate of pool set ``k`` (images ``g``), committed as
+    a ``pool_near`` member, or None with the reason.
+
+    The seed's own probe, kept inside the set: the set's group-local
+    re-admission restricted to the set's images, the first three seed groups
+    of its covisibility probed (factorize, grow, adjust), the best probe with
+    parallax of at least ``NEAR_STATIC_DEG`` widened, and nothing outside the
+    set offered to the widen."""
+    g = np.asarray(g, np.int64)
+    loc = np.full(len(d["names"]), -1, np.int64)
+    loc[g] = np.arange(len(g))
+    m = loc[d["obs_i"]] >= 0
+    o_c, o_i, o_u = d["obs_c"][m], loc[d["obs_i"][m]], d["obs_uv"][m]
+    rank = d["adm_rank"][o_c]
+    nw, ncl = len(g), int(d["n_cl"])
+    covis = build_covisibility(o_c, o_i, nw, ncl)
+    groups = [
+        np.asarray(x.images) for x in itertools.islice(covis.seed_image_groups(), 3)
+    ]
+    cap, rank_c, best = min(nw, SCAN_CAP), cluster_rank(o_c, rank, ncl), None
+    for grp in groups:
+        if fisheye_stage1():
+            grown = grow_to_cap_rays([grp], f0, o_c, o_i, o_u, nw, ncl, cap, rank)
+        else:
+            wd = factorize_window(o_c, o_i, o_u, grp)
+            grown = grow_to_cap([(grp, wd)], f0, o_c, o_i, o_u, nw, ncl, cap, rank)
+        for rvec, tvec, pts, posed, med_inl in grown:
+            out = adjust_point_subset(
+                make_cam(f0),
+                o_c,
+                o_i,
+                o_u,
+                rvec,
+                tvec,
+                pts,
+                row_budget(posed, rank_c),
+                opt_f=False,
+                schedule=((12.0, 2.0), (4.0, 1.0)),
+                max_nfev=30,
+            )
+            rvec, tvec, pts = out["state"]
+            inl = float(out["inlier_fraction"])
+            par = core_parallax(rvec, tvec, pts, posed, o_c, o_i)
+            if par >= NEAR_STATIC_DEG and (best is None or inl > best[0]):
+                best = (inl, par, rvec, tvec, pts, posed, med_inl)
+    if best is None:
+        return None, "no probe with parallax"
+    inl, par, rvec, tvec, pts, posed, med_inl = best
+    rvec, tvec, pts, posed, _ = widen(
+        rvec, tvec, pts, posed, f0, o_c, o_i, o_u, nw, ncl, rank, gate=0.35 * med_inl
+    )
+    if posed.sum() < 3:
+        return None, "widen posed fewer than 3"
+    inl = stage_metrics(o_c, o_i, o_u, rvec, tvec, pts, posed, f0)["inlier_2px"] or 0.0
+    n = len(d["names"])
+    rv, tv, pd = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros(n, bool)
+    rv[g], tv[g], pd[g] = rvec, tvec, posed
+    dd = dict(d, obs_c=o_c, obs_i=d["obs_i"][m], obs_uv=o_u, obs_f=d["obs_f"][m])
+    idx = len(rung.hypotheses)
+    res = {
+        "f_released": float(f0),
+        "inl": float(inl),
+        "posed": pd,
+        "reach": capture_reach(np.nonzero(pd)[0]),
+        "flags": ["pool_near"],
+        "kept": int(pd.sum()),
+        "spread": 0.0,
+        "seed_frames": [int(i) for i in g],
+    }
+    B = bootstrap_module()
+    res["release_file"] = commit_hypothesis(
+        rung,
+        idx,
+        res,
+        lambda out: B.seed_snapshot(
+            f"pool-{idx}",
+            dd,
+            float(f0),
+            rv,
+            tv,
+            pts,
+            pd,
+            out,
+            extra_tool_options={
+                "hypothesis_index": str(idx),
+                "structure_model": "pool_near",
+                "qualified": "False",
+            },
+        ),
+        model="pool_near",
+        extra={"pool_set": int(k), "parallax_deg": float(par)},
+    )
+    print(
+        f"hypothesis {idx} committed: pool near-field of set {k}, "
+        f"{int(pd.sum())}/{nw} posed, inlier<2px {100 * inl:.1f}%, parallax "
+        f"{par:.2f} deg [{elapsed():.1f}s]"
+    )
+    return (idx if res["release_file"] else None), None
+
+
+@timed("seed_pool")
+def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
+    """THE POOL (prototype, ``SFMTOOL_SEED_POOL=1``): both fields solved on
+    the same small covisibility sets, cross-checked wherever they overlap,
+    and the best consistent group written as a ``pooled`` member
+    (``seed_pool``).
+
+    The pool's far layers are taken back off the rung's layer lists, so the
+    evaluation battery measures exactly the set it measures without the
+    pool, and nothing here reaches the rank.  Returns the manifest record."""
+    import dataclasses as _dc
+
+    import seed_relax
+    from sfmtool.matching import ClusterCovisibility
+    from sfmtool.reconstruction import SfmrReconstruction
+
+    t0 = elapsed()
+    counts = np.asarray(ClusterCovisibility.from_matches(rung.handle).counts)
+    assert len(counts) == data_full["n_img"], "pool graph and image table differ"
+    sets, n_linked = seed_pool.cover_sets(counts)
+    covered = np.unique(np.concatenate(sets)) if sets else np.zeros(0, np.int64)
+    print(
+        f"\n=== pool: {len(sets)} sets of <= {seed_pool.SET_SIZE} images cover "
+        f"{len(covered)} of {n_linked} linked images ({len(counts)} in all) ==="
+    )
+    opts = _dc.replace(seed_relax.options(), stop_before_fill=True)
+    n_far, n_rel = len(rung.far_layers), len(rung.relaxed_layers)
+    by_file, set_recs = [], []
+    for k, g in enumerate(sets):
+        ts = elapsed()
+        rec = {"set": k, "images": [int(i) for i in g]}
+        print(f"\n=== pool set {k}: {len(g)} images ===")
+        d = rung.local_admission(g)
+        near, why = (None, "no local admission") if d is None else (None, None)
+        if d is not None:
+            try:
+                near, why = pool_near(rung, k, g, d, f_probe)
+            except Exception as exc:  # noqa: BLE001 -- a prototype never kills the run
+                near, why = None, f"{type(exc).__name__}: {exc}"
+        rec.update(near=near, near_refused=why, t_near_s=round(elapsed() - ts, 2))
+        if near is not None:
+            by_file.append((near, "near", k))
+        tf = elapsed()
+        idx = len(rung.hypotheses)
+        rec["far"] = None
+        if rotation_only_hypothesis(
+            rung, idx, d or data_full, float(f_rot), f_src, scope="pool", images=g
+        ):
+            rec["rotation_only"] = idx
+            n0 = len(rung.relaxed_layers)
+            relax_far_layers(rung, data_full, layers=[rung.far_layers[-1]], opts=opts)
+            if len(rung.relaxed_layers) > n0 and rung.hypotheses[-1].get(
+                "release_file"
+            ):
+                rec["far"] = int(rung.relaxed_layers[-1]["idx"])
+                by_file.append((rec["far"], "far", k))
+        rec["t_far_s"] = round(elapsed() - tf, 2)
+        rec["t_s"] = round(elapsed() - ts, 2)
+        set_recs.append(rec)
+        print(
+            f"pool set {k}: near h{near} far h{rec['far']} "
+            f"({rec['t_near_s']:.1f}s near, {rec['t_far_s']:.1f}s far)"
+        )
+    del rung.far_layers[n_far:]
+    del rung.relaxed_layers[n_rel:]
+
+    H = {int(h["idx"]): h for h in rung.hypotheses}
+    path = {i: rung.stage / H[i]["release_file"] for i, _, _ in by_file}
+    cands = [
+        {
+            "idx": i,
+            "field": fld,
+            "set": k,
+            "poses": seed_cover.poses(SfmrReconstruction.load(str(path[i]))),
+        }
+        for i, fld, k in by_file
+    ]
+    E = seed_pool.edges(cands)
+    G = seed_pool.groups(cands, E)
+    best = G[0] if G else None
+    verdicts = {}
+    for h in hyps:
+        hf = H[int(h["idx"])].get("release_file")
+        if hf:
+            p = seed_cover.poses(SfmrReconstruction.load(str(rung.stage / hf)))
+            verdicts[str(int(h["idx"]))] = seed_pool.verdict(best, p)
+    record = {
+        "set_size": seed_pool.SET_SIZE,
+        "max_sets": seed_pool.MAX_SETS,
+        "min_rho": seed_pool.MIN_RHO,
+        "n_images": int(len(counts)),
+        "n_linked": n_linked,
+        "n_covered": int(len(covered)),
+        "sets": set_recs,
+        "candidates": [{k: c[k] for k in ("idx", "field", "set")} for c in cands],
+        "edges": [
+            {"a": cands[i]["idx"], "b": cands[j]["idx"], **seed_pool.record(a)}
+            for (i, j), a in E.items()
+        ],
+        "groups": [
+            {
+                "members": [cands[i]["idx"] for i in g["members"]],
+                "n_images": len(g["names"]),
+                "n_edges": g["n_edges"],
+            }
+            for g in G
+        ],
+        "verdicts": verdicts,
+        "pooled": None,
+    }
+    print(
+        f"pool: {len(cands)} candidates "
+        f"({sum(c['field'] == 'near' for c in cands)} near, "
+        f"{sum(c['field'] == 'far' for c in cands)} far), {len(E)} overlapping "
+        f"pairs, {sum(a['agree_raw'] for a in E.values())} agree before the scale "
+        f"check, {sum(a['agree'] for a in E.values())} after; {len(G)} groups"
+        + ("" if best is None else f", best {len(best['names'])} images")
+        + f"; verdicts {[(k, v['verdict']) for k, v in verdicts.items()]}"
+    )
+    if best is not None:
+        record["pooled"] = pool_merge(rung, cands, best, path)
+    record["t_s"] = round(elapsed() - t0, 2)
+    return record
+
+
+def pool_merge(rung, cands, best, path):
+    """Adjust the best group jointly (``seed_cover.joint_merge``, its root in
+    the pick's place) and commit it as a ``pooled`` member."""
+    root = cands[best["members"][0]]["idx"]
+    idx = len(rung.hypotheses)
+    owner = [-1 if o == -1 else cands[o]["idx"] for o in best["owner"]]
+    accepted = [(cands[i]["idx"], a) for i, a in best["accepted"]]
+    tool_options = {
+        "hypothesis_index": str(idx),
+        "structure_model": "pooled",
+        "merged_from": str(root),
+        "qualified": "False",
+    }
+    joint = {}
+
+    def write(out):
+        try:
+            joint.update(
+                seed_cover.joint_merge(
+                    path[root],
+                    {cands[i]["idx"]: path[cands[i]["idx"]] for i in best["members"]},
+                    accepted,
+                    best["names"],
+                    best["C"],
+                    best["R"],
+                    owner,
+                    out,
+                    tool_options,
+                )
+            )
+            return out
+        except Exception as exc:  # noqa: BLE001 -- a prototype never kills the run
+            print(f"  [pooled release FAILED: {type(exc).__name__}: {exc}]")
+            return None
+
+    res = {
+        "f_released": float(rung.hypotheses[root]["f"]),
+        "inl": 0.0,
+        "posed": np.zeros(len(rung.names), bool),
+        "reach": 0.0,
+        "flags": ["pooled"],
+        "kept": len(best["names"]),
+        "spread": 0.0,
+    }
+    commit_hypothesis(rung, idx, res, write, model="pooled")
+    kept = set(joint.get("kept", []))
+    shipped = [n for n, o in zip(best["names"], owner) if o == -1 or o in kept]
+    at = {str(n).replace("\\", "/"): k for k, n in enumerate(rung.names)}
+    posed = sorted(at[n] for n in shipped if n in at)
+    rung.hypotheses[-1].update(
+        posed=len(posed),
+        posed_frames=posed,
+        reach=capture_reach(np.asarray(posed, np.int64)) if posed else 0.0,
+        merged_from=int(root),
+        members=[cands[i]["idx"] for i in best["members"]],
+        accepted=[{"idx": i, **seed_pool.record(a)} for i, a in accepted],
+        n_images_gated=len(best["names"]),
+        n_images=len(shipped),
+        joint=joint,
+    )
+    print(
+        f"hypothesis {idx} committed: pooled from h{root}, {len(best['members'])} "
+        f"members, {len(shipped)} images after the joint adjustment, flags pooled, "
+        f"qualified False [{elapsed():.1f}s]"
+    )
+    return idx
+
+
 def write_evolution(ctx, rung, win, n_qual, budget=CANDIDATE_BUDGET, **extra):
     """The run's evolution record: what the capture was, what the referee said,
     and where the rank put the set."""
@@ -5352,6 +5647,12 @@ def main():
         cover = grow_cover(rung, data_full, hyps, f_rot, f_src)
     elif relax_on():
         relax_far_layers(rung, data_full)
+    # THE POOL (prototype, ``SFMTOOL_SEED_POOL=1``): small sets solved in both
+    # fields and cross-checked; it commits members and one ``pooled`` merge
+    # beside the set and reaches neither the rank nor the battery.
+    pool = None
+    if seed_pool.pool_on():
+        pool = pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src)
 
     # THE RANK.  The recorded order of the set: qualified first, commit order
     # otherwise.  It is ADVISORY and decides nothing -- ranking, refusal and
@@ -5384,7 +5685,13 @@ def main():
     attach_evaluation(rung, hyps, data_full, f_vote)
     if cover is not None:
         merge_cover(rung, cover)
-    path = write_candidate_solves(rung, win, f_vote, None if vote is None else vote[1])
+    path = write_candidate_solves(
+        rung,
+        win,
+        f_vote,
+        None if vote is None else vote[1],
+        extra=None if pool is None else {"pool": pool},
+    )
     n_rel = sum(1 for h in rung.hypotheses if h["release_file"] is not None)
     print(
         f"\nRUNG 1 COMPLETE (top {rung.n} clusters): "
