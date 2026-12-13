@@ -189,6 +189,27 @@ def far_set(counts, anchors, size=SET_SIZE):
     return np.concatenate([anchors, rest[: max(0, size - len(anchors))]])
 
 
+#: The widest spread a far set's anchors may have, as the largest mean
+#: displacement between two of them over the image's long side.  On the pool
+#: runs (the close-range captures, whose far field fails on any set, left
+#: out) far candidates anchored on images spread under 0.15 came out good 53
+#: times in 55, under 0.35 36 in 48, and wider only 41 in 80.
+COMPACT_SPAN = 0.35
+
+
+def far_anchors(disp, long_side, posed, centre):
+    """The images a far set is built on: the near candidate's posed images
+    when they are compact (their widest pair displacement, ``disp`` in
+    pixels, under ``COMPACT_SPAN`` of ``long_side``), the walk's ``centre``
+    otherwise, or when there is no near candidate.  Returns ``(anchors,
+    kind)`` with ``kind`` ``"near"`` or ``"centre"``."""
+    if posed is not None and len(posed) > 0:
+        p = np.asarray(posed, np.int64)
+        if float(np.max(np.asarray(disp)[np.ix_(p, p)])) < COMPACT_SPAN * long_side:
+            return p, "near"
+    return np.asarray([centre], np.int64), "centre"
+
+
 # ── A candidate's own geometry ──────────────────────────────────────────────
 
 #: The parallax a candidate's own points must carry for its camera centres to
@@ -301,26 +322,34 @@ def weight(a, b, rotation_only=False):
 
 
 def support(cands, E, members):
-    """A group's confirmations: its members' agreeing edges among themselves,
-    and its members' rotation-only agreements with candidates that fail the
-    parallax test (which join no group).  Returns the weighted sum
-    (``score``) and the count per field pair (``fn`` for near/far, ``nn``,
-    ``ff``, and ``rot`` for the rotation-only ones)."""
+    """A group's confirmations.
+
+    Its members' metric agreeing edges among themselves count each at its
+    weight (:func:`weight`).  A candidate that fails the parallax test joins
+    no group, but agrees with members on rotation: it counts ONCE, at the
+    largest rotation-only weight among its agreeing edges into the group,
+    and all such candidates together add at most the group's metric score,
+    so a crowd of low-parallax candidates cannot outrank metric agreement.
+    Returns the sum (``score``), the metric part (``metric``), the counts of
+    metric edges per field pair (``fn`` for near/far, ``nn``, ``ff``), and
+    the number of rotation-only candidates (``rot``)."""
     ms = set(members)
-    out = {"score": 0.0, "fn": 0, "nn": 0, "ff": 0, "rot": 0}
+    out = {"score": 0.0, "metric": 0.0, "fn": 0, "nn": 0, "ff": 0, "rot": 0}
+    rot = {}
     for (i, j), a in E.items():
         if not a["agree"]:
             continue
-        inside = i in ms and j in ms
-        attached = a["rotation_only"] and (
-            (i in ms and not cands[j]["metric"]) or (j in ms and not cands[i]["metric"])
-        )
-        if not (inside or attached):
-            continue
-        k = "".join(sorted((cands[i]["field"][0], cands[j]["field"][0])))
-        out["rot" if a["rotation_only"] else k] += 1
-        out["score"] += weight(cands[i], cands[j], a["rotation_only"])
-    out["score"] = round(out["score"], 3)
+        if i in ms and j in ms and not a["rotation_only"]:
+            k = "".join(sorted((cands[i]["field"][0], cands[j]["field"][0])))
+            out[k] += 1
+            out["metric"] += weight(cands[i], cands[j])
+        elif a["rotation_only"] and (i in ms) != (j in ms):
+            o = j if i in ms else i
+            if not cands[o]["metric"]:
+                rot[o] = max(rot.get(o, 0.0), weight(cands[i], cands[j], True))
+    out["rot"] = len(rot)
+    out["score"] = round(out["metric"] + min(sum(rot.values()), out["metric"]), 3)
+    out["metric"] = round(out["metric"], 3)
     return out
 
 
