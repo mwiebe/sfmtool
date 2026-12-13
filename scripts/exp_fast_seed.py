@@ -5268,6 +5268,7 @@ def pool_near(rung, k, g, d, f0):
         np.asarray(x.images) for x in itertools.islice(covis.seed_image_groups(), 3)
     ]
     cap, rank_c, best = min(nw, SCAN_CAP), cluster_rank(o_c, rank, ncl), None
+    par_max = 0.0
     for grp in groups:
         if fisheye_stage1():
             grown = grow_to_cap_rays([grp], f0, o_c, o_i, o_u, nw, ncl, cap, rank)
@@ -5291,24 +5292,45 @@ def pool_near(rung, k, g, d, f0):
             rvec, tvec, pts = out["state"]
             inl = float(out["inlier_fraction"])
             par = core_parallax(rvec, tvec, pts, posed, o_c, o_i)
+            par_max = max(par_max, par)
             if par >= NEAR_STATIC_DEG and (best is None or inl > best[0]):
                 best = (inl, par, rvec, tvec, pts, posed, med_inl)
     if best is None:
-        return None, "no probe with parallax"
+        return None, f"no probe with parallax (best {par_max:.2f} deg)"
     inl, par, rvec, tvec, pts, posed, med_inl = best
     rvec, tvec, pts, posed, _ = widen(
         rvec, tvec, pts, posed, f0, o_c, o_i, o_u, nw, ncl, rank, gate=0.35 * med_inl
     )
     if posed.sum() < 3:
         return None, "widen posed fewer than 3"
-    inl = stage_metrics(o_c, o_i, o_u, rvec, tvec, pts, posed, f0)["inlier_2px"] or 0.0
+    # The focal released in a last adjustment over the widened set, rather
+    # than kept at the vote's: an unscanned vote focal bends the rotations.
+    out = adjust_point_subset(
+        make_cam(f0),
+        o_c,
+        o_i,
+        o_u,
+        rvec,
+        tvec,
+        pts,
+        row_budget(posed, rank_c),
+        opt_f=True,
+    )
+    f_rel = float(out["focal"])
+    if 0.5 <= f_rel / f0 <= 2.0:
+        rvec, tvec, pts = out["state"]
+    else:
+        f_rel = float(f0)
+    inl = (
+        stage_metrics(o_c, o_i, o_u, rvec, tvec, pts, posed, f_rel)["inlier_2px"] or 0.0
+    )
     n = len(d["names"])
     rv, tv, pd = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros(n, bool)
     rv[g], tv[g], pd[g] = rvec, tvec, posed
     dd = dict(d, obs_c=o_c, obs_i=d["obs_i"][m], obs_uv=o_u, obs_f=d["obs_f"][m])
     idx = len(rung.hypotheses)
     res = {
-        "f_released": float(f0),
+        "f_released": f_rel,
         "inl": float(inl),
         "posed": pd,
         "reach": capture_reach(np.nonzero(pd)[0]),
@@ -5325,7 +5347,7 @@ def pool_near(rung, k, g, d, f0):
         lambda out: B.seed_snapshot(
             f"pool-{idx}",
             dd,
-            float(f0),
+            f_rel,
             rv,
             tv,
             pts,
@@ -5338,11 +5360,16 @@ def pool_near(rung, k, g, d, f0):
             },
         ),
         model="pool_near",
-        extra={"pool_set": int(k), "parallax_deg": float(par)},
+        extra={
+            "pool_set": int(k),
+            "parallax_deg": float(par),
+            "f_start": float(f0),
+        },
     )
     print(
         f"hypothesis {idx} committed: pool near-field of set {k}, "
-        f"{int(pd.sum())}/{nw} posed, inlier<2px {100 * inl:.1f}%, parallax "
+        f"{int(pd.sum())}/{nw} posed, f {f0:.1f} -> {f_rel:.1f} px, inlier<2px "
+        f"{100 * inl:.1f}%, parallax "
         f"{par:.2f} deg [{elapsed():.1f}s]"
     )
     return (idx if res["release_file"] else None), None
@@ -5365,9 +5392,12 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
     from sfmtool.reconstruction import SfmrReconstruction
 
     t0 = elapsed()
-    counts = np.asarray(ClusterCovisibility.from_matches(rung.handle).counts)
+    covis = ClusterCovisibility.from_matches(rung.handle)
+    counts = np.asarray(covis.counts)
     assert len(counts) == data_full["n_img"], "pool graph and image table differ"
-    sets, n_linked = seed_pool.cover_sets(counts)
+    sets, n_linked = seed_pool.walk_sets(
+        covis, counts, float(max(data_full["dims"][0]))
+    )
     covered = np.unique(np.concatenate(sets)) if sets else np.zeros(0, np.int64)
     print(
         f"\n=== pool: {len(sets)} sets of <= {seed_pool.SET_SIZE} images cover "
@@ -5433,7 +5463,7 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         hf = H[int(h["idx"])].get("release_file")
         if hf:
             p = seed_cover.poses(SfmrReconstruction.load(str(rung.stage / hf)))
-            verdicts[str(int(h["idx"]))] = seed_pool.verdict(best, p)
+            verdicts[str(int(h["idx"]))] = seed_pool.verdict(best, cands, p)
     record = {
         "set_size": seed_pool.SET_SIZE,
         "max_sets": seed_pool.MAX_SETS,
@@ -5441,6 +5471,7 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         "n_images": int(len(counts)),
         "n_linked": n_linked,
         "n_covered": int(len(covered)),
+        "weights": seed_pool.WEIGHTS,
         "sets": set_recs,
         "candidates": [{k: c[k] for k in ("idx", "field", "set")} for c in cands],
         "edges": [
@@ -5451,7 +5482,7 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
             {
                 "members": [cands[i]["idx"] for i in g["members"]],
                 "n_images": len(g["names"]),
-                "n_edges": g["n_edges"],
+                "support": g["support"],
             }
             for g in G
         ],
@@ -5464,7 +5495,11 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         f"{sum(c['field'] == 'far' for c in cands)} far), {len(E)} overlapping "
         f"pairs, {sum(a['agree_raw'] for a in E.values())} agree before the scale "
         f"check, {sum(a['agree'] for a in E.values())} after; {len(G)} groups"
-        + ("" if best is None else f", best {len(best['names'])} images")
+        + (
+            ""
+            if best is None
+            else f", best {len(best['names'])} images, support {best['support']}"
+        )
         + f"; verdicts {[(k, v['verdict']) for k, v in verdicts.items()]}"
     )
     if best is not None:
@@ -5532,6 +5567,10 @@ def pool_merge(rung, cands, best, path):
         n_images_gated=len(best["names"]),
         n_images=len(shipped),
         joint=joint,
+        # How far to trust the group: its agreeing edges among its members,
+        # weighted and counted by field pair (``seed_pool.support``).  A group
+        # with no near/far edge rests on one field's agreement with itself.
+        support=best["support"],
     )
     print(
         f"hypothesis {idx} committed: pooled from h{root}, {len(best['members'])} "
