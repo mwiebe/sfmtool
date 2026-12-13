@@ -8,12 +8,16 @@ overlap (``SFMTOOL_SEED_POOL=1``; off by default).
    ``SET_SIZE`` images, each grown as a walk over the covisibility graph with
    pick-images' step rule applied between its members (no image order, no
    names), at most ``MAX_SETS`` of them.
-2. The driver solves each set twice: a finite (near-field) candidate from the
-   seed's probe and widen kept inside the set, and a rotation-only
-   (far-field) fit on the same set relaxed up to the fill-in.
+2. The driver solves each set in both fields: a finite (near-field)
+   candidate from the seed's probe and widen kept inside the set, and a
+   rotation-only (far-field) fit relaxed up to the fill-in on
+   :func:`far_set`, a compact set around the images the near candidate
+   posed.
 3. :func:`measure` compares two candidates on the images they share, and
    :func:`edges` does so for every overlapping pair; a pair agrees when it
-   passes ``seed_cover``'s gate and the scale check (:func:`scale_ok`).
+   passes ``seed_cover``'s gate, or on rotations alone where a candidate's
+   own points carry too little parallax for its centres to count
+   (:func:`own_parallax`).
 4. :func:`groups` grows groups of mutually consistent candidates in one merged
    frame and ranks them by weighted agreement (``WEIGHTS``: a near/far edge
    counts most), and :func:`verdict` reads an outside candidate (such as the
@@ -39,12 +43,6 @@ SET_SIZE = 20
 MAX_SETS = 20
 #: Pairs need this many shared posed images to be compared at all.
 MIN_SHARED = SC.MIN_SHARED
-#: The scale check.  ``rho`` is the cosine between the two candidates' centred
-#: shared centres after the best-fit rotation, which is also the least-squares
-#: scale over the scale the two extents imply.  A pair whose centres do not
-#: co-vary (rho near zero: one of them collapsed to a point, or the fit
-#: shrank one onto the other's mean) does not agree, whatever its medians say.
-MIN_RHO = 0.9
 #: Groups grown per capture.
 MAX_GROUPS = 4
 #: The confirmation an agreeing edge carries, by the fields it joins: the log
@@ -93,7 +91,7 @@ def walk_set(counts, disp, long_side, centre, covered):
     settles on the largest candidate measured below the band; it never takes
     a step above the band.  Images that earlier sets covered (``covered``)
     join only while the set holds fewer than ``OVERLAP`` of them.  Stops at
-    ``SET_SIZE`` images or when no image may join.
+    ``SET_SIZE`` images or when no image may join.  The centre comes first.
 
     What differs from pick-images, and why: there is no frame order, so the
     walk aims at no next frame and does no re-aiming; it chooses among all
@@ -133,7 +131,7 @@ def walk_set(counts, disp, long_side, centre, covered):
         i = int(c[np.lexsort((c, -key[c]))[0]])
         members.append(i)
         n_cov += int(covered[i])
-    return np.sort(np.asarray(members, np.int64))
+    return np.asarray(members, np.int64)
 
 
 def walk_sets(covis, counts, long_side, cap=MAX_SETS):
@@ -170,22 +168,77 @@ def walk_sets(covis, counts, long_side, cap=MAX_SETS):
     return sets, int(linked.sum())
 
 
+def far_set(counts, anchors, size=SET_SIZE):
+    """The far-field set beside a near-field one: the ``anchors`` (the images
+    the near candidate posed, or the walk's centre when it posed none) and
+    then the images sharing the most clusters with them, linked ones first,
+    up to ``size``.
+
+    A rotation-only fit wants a compact set, where a near probe wants a
+    spread one, so the two fields get different sets; building the far set on
+    the near candidate's posed images keeps them on the same part of the
+    capture and gives the cross-field check the anchors to compare on."""
+    counts = np.asarray(counts, np.int64)
+    anchors = np.asarray(anchors, np.int64)
+    w = SC.links(counts)
+    score = counts[anchors].sum(0)
+    linked = w[anchors].sum(0) > 0
+    score[anchors] = 0
+    rest = np.nonzero(score > 0)[0]
+    rest = rest[np.lexsort((rest, -score[rest], ~linked[rest]))]
+    return np.concatenate([anchors, rest[: max(0, size - len(anchors))]])
+
+
+# ── A candidate's own geometry ──────────────────────────────────────────────
+
+#: The parallax a candidate's own points must carry for its camera centres to
+#: count (median over its finite points of the widest angle between their
+#: rays).  The pick suite's good candidates carry at least 1.6 degrees (near)
+#: and 1.7 (far); every BadlandPanorama candidate, near or far, carries at
+#: most 0.19, its relaxed members' baselines being invented.
+MIN_PARALLAX_DEG = 0.5
+
+
+def own_parallax(d):
+    """The median over a release's finite points (``read_sfmr`` dict) of the
+    widest angle between their first six rays, in degrees; 0 with fewer than
+    ten finite points."""
+    from scipy.spatial.transform import Rotation
+
+    q = np.asarray(d["quaternions_wxyz"])
+    R = Rotation.from_quat(q[:, [1, 2, 3, 0]]).as_matrix()
+    C = -np.einsum("nji,nj->ni", R, np.asarray(d["translations_xyz"]))
+    X = np.asarray(d["positions_xyzw"])
+    fin = X[:, 3] != 0
+    if fin.sum() < 10:
+        return 0.0
+    im, pt = np.asarray(d["image_indexes"]), np.asarray(d["point_indexes"])
+    P = X[:, :3] / np.where(fin, X[:, 3], 1.0)[:, None]
+    m = fin[pt]
+    o = np.argsort(pt[m], kind="stable")
+    pp = pt[m][o]
+    ray = P[pp] - C[im[m][o]]
+    ray /= np.linalg.norm(ray, axis=1, keepdims=True)
+    starts = np.r_[0, np.nonzero(np.diff(pp))[0] + 1, len(pp)]
+    par = [
+        np.degrees(np.arccos(np.clip((r @ r.T).min(), -1, 1)))
+        for r in (ray[a : min(b, a + 6)] for a, b in zip(starts[:-1], starts[1:]))
+        if len(r) >= 2
+    ]
+    return float(np.median(par)) if par else 0.0
+
+
 # ── Agreement ───────────────────────────────────────────────────────────────
 
 
-def _rho(R_ref, C_ref, C_mem, Q):
-    a = C_mem @ Q.T
-    a, b = a - a.mean(0), C_ref - C_ref.mean(0)
-    den = np.sqrt((a**2).sum() * (b**2).sum())
-    return float((a * b).sum() / den) if den > 0 else 0.0
-
-
-def measure(ref, mem):
+def measure(ref, mem, metric=True):
     """``mem`` against ``ref`` (each ``(names, C, R)``) on their shared images,
     both ways, or None below ``MIN_SHARED``.
 
     The medians are the worse of the two directions (each is a fraction of
-    its own reference's extent); ``Q, s, t`` take ``mem`` into ``ref``."""
+    its own reference's extent); ``Q, s, t`` take ``mem`` into ``ref``.  With
+    ``metric`` False (one of the two fails the parallax test, so its centres
+    are unknown) the pair agrees on its rotations alone."""
     at = {n: k for k, n in enumerate(ref[0])}
     sh = [(at[n], k) for k, n in enumerate(mem[0]) if n in at]
     if len(sh) < MIN_SHARED:
@@ -202,15 +255,12 @@ def measure(ref, mem):
         cen_med_frac=max(ab["cen_med_frac"], ba["cen_med_frac"]),
         rot_max_deg=max(ab["rot_max_deg"], ba["rot_max_deg"]),
         cen_max_frac=max(ab["cen_max_frac"], ba["cen_max_frac"]),
-        rho=_rho(ref[2][i], ref[1][i], mem[1][j], ab["Q"]),
+        rotation_only=not metric,
     )
-    out["agree_raw"] = bool(SC.passes(out))
-    out["agree"] = bool(out["agree_raw"] and scale_ok(out))
+    out["agree"] = bool(
+        SC.passes(out) if metric else out["rot_med_deg"] <= SC.GATE_ROT_DEG
+    )
     return out
-
-
-def scale_ok(a):
-    return a["s"] > 0 and a["rho"] >= MIN_RHO
 
 
 def record(a):
@@ -219,14 +269,17 @@ def record(a):
 
 
 def edges(cands):
-    """Every pair of candidates sharing ``MIN_SHARED`` posed images.
+    """Every pair of candidates sharing ``MIN_SHARED`` posed images, measured
+    on rotation alone where either fails the parallax test (``metric``).
 
-    ``cands`` is a list of dicts with ``idx`` and ``poses``.  Returns
-    ``{(i, j): measurement}`` over list positions ``i < j``."""
+    ``cands`` is a list of dicts with ``idx``, ``field``, ``metric`` and
+    ``poses``.  Returns ``{(i, j): measurement}`` over list positions
+    ``i < j``."""
     out = {}
     for i in range(len(cands)):
         for j in range(i + 1, len(cands)):
-            a = measure(cands[i]["poses"], cands[j]["poses"])
+            metric = cands[i]["metric"] and cands[j]["metric"]
+            a = measure(cands[i]["poses"], cands[j]["poses"], metric)
             if a is not None:
                 out[(i, j)] = a
     return out
@@ -234,23 +287,39 @@ def edges(cands):
 
 # ── Consensus ───────────────────────────────────────────────────────────────
 
+#: The share of its field weight a rotation-only agreement carries: one of
+#: the two tests a metric agreement passes.  A choice, not a measurement.
+ROTATION_ONLY_WEIGHT = 0.5
 
-def weight(a, b):
+
+def weight(a, b, rotation_only=False):
     """The confirmation an agreeing edge between candidates ``a`` and ``b``
-    carries (``WEIGHTS``, by the two fields)."""
-    return WEIGHTS["".join(sorted((a["field"][0], b["field"][0])))]
+    carries (``WEIGHTS``, by the two fields; ``ROTATION_ONLY_WEIGHT`` of it
+    for an agreement on rotations alone)."""
+    w = WEIGHTS["".join(sorted((a["field"][0], b["field"][0])))]
+    return w * (ROTATION_ONLY_WEIGHT if rotation_only else 1.0)
 
 
 def support(cands, E, members):
-    """A set of candidates' agreeing edges among themselves: the weighted sum
+    """A group's confirmations: its members' agreeing edges among themselves,
+    and its members' rotation-only agreements with candidates that fail the
+    parallax test (which join no group).  Returns the weighted sum
     (``score``) and the count per field pair (``fn`` for near/far, ``nn``,
-    ``ff``)."""
-    ms, out = set(members), {"score": 0.0, "fn": 0, "nn": 0, "ff": 0}
+    ``ff``, and ``rot`` for the rotation-only ones)."""
+    ms = set(members)
+    out = {"score": 0.0, "fn": 0, "nn": 0, "ff": 0, "rot": 0}
     for (i, j), a in E.items():
-        if a["agree"] and i in ms and j in ms:
-            k = "".join(sorted((cands[i]["field"][0], cands[j]["field"][0])))
-            out[k] += 1
-            out["score"] += WEIGHTS[k]
+        if not a["agree"]:
+            continue
+        inside = i in ms and j in ms
+        attached = a["rotation_only"] and (
+            (i in ms and not cands[j]["metric"]) or (j in ms and not cands[i]["metric"])
+        )
+        if not (inside or attached):
+            continue
+        k = "".join(sorted((cands[i]["field"][0], cands[j]["field"][0])))
+        out["rot" if a["rotation_only"] else k] += 1
+        out["score"] += weight(cands[i], cands[j], a["rotation_only"])
     out["score"] = round(out["score"], 3)
     return out
 
@@ -258,21 +327,21 @@ def support(cands, E, members):
 def groups(cands, E):
     """Groups of mutually consistent candidates, best first.
 
-    A group starts from the free candidate with the largest weighted
-    agreement (:func:`weight`) to the other free candidates and grows in one
-    merged frame: the free candidate with the largest weighted agreement into
-    the group (more new images breaking a tie) is gated against the merged
-    poses (:func:`measure`, agreement and scale) and carried over when it
+    Only candidates that pass the parallax test join a group, since a group
+    is merged in one frame of camera centres.  A group starts from the free
+    candidate with the largest weighted agreement (:func:`weight`) to the
+    other free candidates and grows: the free candidate with the largest
+    weighted agreement into the group (more new images breaking a tie) is
+    gated against the merged poses (:func:`measure`) and carried over when it
     passes, or set aside for this group when it does not.  A group needs two
     members.  Ranked by :func:`support` score, then distinct images.
 
     Each group is ``{"members", "accepted", "names", "C", "R", "owner",
     "support"}``, members as list positions, the root first."""
-    nbr = {i: {} for i in range(len(cands))}
+    nbr = {i: {} for i in range(len(cands)) if cands[i]["metric"]}
     for (i, j), a in E.items():
-        if a["agree"]:
-            w = weight(cands[i], cands[j])
-            nbr[i][j] = nbr[j][i] = w
+        if a["agree"] and not a["rotation_only"]:
+            nbr[i][j] = nbr[j][i] = weight(cands[i], cands[j])
 
     def into(i, ms):
         return sum(w for j, w in nbr[i].items() if j in ms)
@@ -324,25 +393,25 @@ def groups(cands, E):
     return out
 
 
-def verdict(group, cands, poses, field="near"):
+def verdict(group, cands, poses, metric=True, field="near"):
     """An outside candidate of ``field`` (such as the seed's pick) read
-    against a group.
+    against a group; ``metric`` says whether it passes the parallax test.
 
     Each group member that shares ``MIN_SHARED`` images with it votes for it
     (agrees) or against it (does not), with the weight of the edge the two
-    would make (``WEIGHTS``); the verdict is ``confirms`` or ``challenges``
-    by the larger weighted vote and ``silent`` when no member overlaps or the
-    votes tie.  The reading against the group's merged poses rides along."""
+    would make (:func:`weight`); the verdict is ``confirms`` or
+    ``challenges`` by the larger weighted vote and ``silent`` when no member
+    overlaps or the votes tie.  The reading against the group's merged poses
+    rides along."""
     if group is None:
         return {"verdict": "silent", "reason": "no group"}
     out = {"for": 0.0, "against": 0.0, "nf_for": 0, "nf_against": 0}
     for i in group["members"]:
-        a = measure(cands[i]["poses"], poses)
+        a = measure(cands[i]["poses"], poses, metric)
         if a is None:
             continue
-        w = weight(cands[i], {"field": field})
         side = "for" if a["agree"] else "against"
-        out[side] += w
+        out[side] += weight(cands[i], {"field": field}, a["rotation_only"])
         if cands[i]["field"] != field:
             out[f"nf_{side}"] += 1
     out["verdict"] = (
@@ -352,6 +421,6 @@ def verdict(group, cands, poses, field="near"):
         if out["against"] > out["for"]
         else "silent"
     )
-    m = measure((group["names"], group["C"], group["R"]), poses)
+    m = measure((group["names"], group["C"], group["R"]), poses, metric)
     out["merged"] = None if m is None else record(m)
     return out
