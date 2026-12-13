@@ -5396,9 +5396,9 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
     covis = ClusterCovisibility.from_matches(rung.handle)
     counts = np.asarray(covis.counts)
     assert len(counts) == data_full["n_img"], "pool graph and image table differ"
-    sets, n_linked = seed_pool.walk_sets(
-        covis, counts, float(max(data_full["dims"][0]))
-    )
+    long_side = float(max(data_full["dims"][0]))
+    disp = np.asarray(covis.pair_displacement_magnitude())
+    sets, n_linked = seed_pool.walk_sets(covis, counts, long_side)
     covered = np.unique(np.concatenate(sets)) if sets else np.zeros(0, np.int64)
     print(
         f"\n=== pool: {len(sets)} sets of <= {seed_pool.SET_SIZE} images cover "
@@ -5423,10 +5423,15 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
             by_file.append((near, "near", k))
         tf = elapsed()
         # The far field's own set: compact, around what the near candidate
-        # posed (the walk's centre when it posed nothing), so the two fields
-        # cover the same part of the capture.
-        anchors = [int(g[0])] if near is None else rung.hypotheses[near]["posed_frames"]
+        # posed when that is compact, around the walk's centre otherwise.
+        anchors, kind = seed_pool.far_anchors(
+            disp,
+            long_side,
+            None if near is None else rung.hypotheses[near]["posed_frames"],
+            int(g[0]),
+        )
         gf = seed_pool.far_set(counts, anchors)
+        rec["far_anchored_on"] = kind
         far_cov.update(int(i) for i in gf)
         rec["far_images"] = [int(i) for i in gf]
         d_far = rung.local_admission(gf)
@@ -5535,6 +5540,7 @@ def pool_merge(rung, cands, best, path):
     """Adjust the best group jointly (``seed_cover.joint_merge``, its root in
     the pick's place) and commit it as a ``pooled`` member."""
     root = cands[best["members"][0]]["idx"]
+    root_far = cands[best["members"][0]]["field"] == "far"
     idx = len(rung.hypotheses)
     owner = [-1 if o == -1 else cands[o]["idx"] for o in best["owner"]]
     accepted = [(cands[i]["idx"], a) for i, a in best["accepted"]]
@@ -5559,8 +5565,14 @@ def pool_merge(rung, cands, best, path):
                     owner,
                     out,
                     tool_options,
+                    # A far root carries the vote's unscanned focal, so the
+                    # joint adjustment releases it; a near root's focal was
+                    # released in its own last adjustment and is held.
+                    opt_f=root_far,
                 )
             )
+            # The manifest's focal is the one the release was written under.
+            res["f_released"] = float(joint["focal"])
             return out
         except Exception as exc:  # noqa: BLE001 -- a prototype never kills the run
             print(f"  [pooled release FAILED: {type(exc).__name__}: {exc}]")
