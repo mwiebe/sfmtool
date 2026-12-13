@@ -59,6 +59,9 @@ CHECK_MAX_ROT_DEG = 2.5
 CHECK_MAX_CEN_FRAC = 0.05
 INLIER_PX = 2.0
 ADJUST_SCHEDULE = [(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)]
+#: The band a focal released in the joint adjustment must stay inside, as
+#: factors of the focal it started from.
+FOCAL_BAND = (0.5, 2.0)
 
 
 def cover_on():
@@ -284,11 +287,12 @@ def joint_tracks(sources, names):
     )
 
 
-def adjust(cam, pts, obs, C, R):
+def adjust(cam, pts, obs, C, R, opt_f=False):
     """One adjustment of the whole merged set under ``cam`` with core's
-    adjustment step, every observation given and the camera held.
+    adjustment step, every observation given; the camera is held unless
+    ``opt_f`` releases its focal.
 
-    Returns ``(C, R, points, residual norms per observation)``."""
+    Returns ``(C, R, points, residual norms per observation, camera)``."""
     from sfmtool.geometry import bundle_adjust_point_subset
 
     q = Rotation.from_matrix(R).as_quat()[:, [3, 0, 1, 2]]
@@ -303,7 +307,7 @@ def adjust(cam, pts, obs, C, R):
         min_observations_per_image=0,
         min_track_length=2,
         images=np.ones(len(C), bool),
-        opt_f=False,
+        opt_f=opt_f,
         free_points_cross=False,
         schedule=ADJUST_SCHEDULE,
         max_iters=60,
@@ -314,7 +318,13 @@ def adjust(cam, pts, obs, C, R):
     q = np.asarray(out["quaternions_wxyz"])
     Ra = Rotation.from_quat(q[:, [1, 2, 3, 0]]).as_matrix()
     Ca = -np.einsum("nji,nj->ni", Ra, np.asarray(out["translations"]))
-    return Ca, Ra, np.asarray(out["points"]), np.asarray(out["residual_norms"])
+    return (
+        Ca,
+        Ra,
+        np.asarray(out["points"]),
+        np.asarray(out["residual_norms"]),
+        out["camera"],
+    )
 
 
 def check_members(owner, obs, res, C0, R0, Ca, Ra):
@@ -371,7 +381,17 @@ def check_members(owner, obs, res, C0, R0, Ca, Ra):
 
 
 def joint_merge(
-    pick_path, member_paths, accepted, names, C, R, owner, out, tool_options
+    pick_path,
+    member_paths,
+    accepted,
+    names,
+    C,
+    R,
+    owner,
+    out,
+    tool_options,
+    opt_f=False,
+    cam=None,
 ):
     """Adjust the merged set jointly, drop the members that fail the check
     and the single images that fail it in the members that pass, adjust once
@@ -380,11 +400,18 @@ def joint_merge(
     ``accepted`` is ``[(member index, gate record)]`` in acceptance order,
     ``member_paths`` their release files, ``(names, C, R)`` the gated merged
     poses and ``owner`` the member each image came from (``-1``, the pick).
+    The adjustment runs under ``cam``, the pick's camera when None, and
+    ``opt_f`` releases its focal; a released focal outside ``FOCAL_BAND``
+    times the start is refused and that adjustment is run again with the
+    focal held.  Either option writes the camera the adjustment ended under;
+    with neither, the pick's camera record is written unchanged.
     Returns the record of both adjustments."""
     from sfmtool.fileio import read_sfmr
     from sfmtool.reconstruction import SfmrReconstruction
 
-    cam = SfmrReconstruction.load(str(pick_path)).cameras[0]
+    own_cam = cam is not None or opt_f
+    cam = SfmrReconstruction.load(str(pick_path)).cameras[0] if cam is None else cam
+    f0 = float(cam.parameters["focal_length"])
     files = {-1: read_sfmr(str(pick_path))}
     files.update({i: read_sfmr(str(member_paths[i])) for i, _ in accepted})
     tfs = {-1: None, **{i: a for i, a in accepted}}
@@ -397,7 +424,11 @@ def joint_merge(
         nm = [n for n, ok in zip(names, k) if ok]
         C0, R0 = C[k], R[k]
         pts, cols, obs = joint_tracks([(files[i], tfs[i]) for i in keep_m], nm)
-        Ca, Ra, pa, res = adjust(cam, pts, obs, C0, R0)
+        Ca, Ra, pa, res, cam_a = adjust(cam, pts, obs, C0, R0, opt_f)
+        if opt_f and not (
+            FOCAL_BAND[0] <= cam_a.parameters["focal_length"] / f0 <= FOCAL_BAND[1]
+        ):
+            Ca, Ra, pa, res, cam_a = adjust(cam, pts, obs, C0, R0)
         chk, bad = check_members(owner[k], obs, res, C0, R0, Ca, Ra)
         record[rnd] = {
             "n_images": len(nm),
@@ -417,16 +448,22 @@ def joint_merge(
         # The second adjustment starts where the first ended.
         C, R = C.copy(), R.copy()
         C[k], R[k] = Ca, Ra
+        cam = cam_a
     record["kept"] = [m for m in keep_m if m != -1]
-    _write(files, nm, Ca, Ra, pa, cols, obs, out, tool_options)
+    record["focal_start"] = f0
+    record["focal"] = float(cam_a.parameters["focal_length"])
+    _write(
+        files, nm, Ca, Ra, pa, cols, obs, out, tool_options, cam_a if own_cam else None
+    )
     return record
 
 
-def _write(files, names, C, R, pts, cols, obs, out, tool_options):
+def _write(files, names, C, R, pts, cols, obs, out, tool_options, cam=None):
     """Write the adjusted merged set, the pick's release as the template.
 
     The images are written in the image name order every sfmtool writer uses,
-    not in the order the merge reached them."""
+    not in the order the merge reached them.  ``cam``, when given, replaces
+    the template's camera record."""
     from sfmtool.reconstruction import SfmrReconstruction
     from sfmtool.workspace import image_name_order
 
@@ -438,6 +475,8 @@ def _write(files, names, C, R, pts, cols, obs, out, tool_options):
     obs = dict(obs, image=new_of_old[np.asarray(obs["image"])])
 
     d = dict(files[-1])
+    if cam is not None:
+        d["cameras"] = [cam]
     src = {}
     for f in files.values():
         for j, n in enumerate(f["image_names"]):
