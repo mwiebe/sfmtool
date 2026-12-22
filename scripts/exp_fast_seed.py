@@ -2677,7 +2677,7 @@ def adjust_point_subset(
     opt_f,
     opt_distortion=False,
     plain=False,
-    every_row=False,
+    no_decisions=False,
     max_nfev=60,
 ):
     """Every bundle adjustment of the seed but the fixed-focal evaluations of a
@@ -2693,15 +2693,18 @@ def adjust_point_subset(
     near its answer.  ``plain`` asks instead for one solve over every selected
     row with nothing set aside (``seed_camera.PLAIN_SOLVE``), for a state whose
     cameras may still be misplaced: there the observations the passes would set
-    aside are the ones that show the error.  ``every_row`` asks for the
+    aside are the ones that show the error.  ``no_decisions`` asks for the
     passes' solves with no decision between them
-    (``seed_camera.SOLVES_OVER_EVERY_ROW``): the loss scale falls from pass to
-    pass, and every selected row stays in every solve.  It is for an adjustment
-    whose inlier fraction is compared with another's, a release round against
-    the scan's winner: the decisions read their bounds in the noise level of
-    the state they judge, so a state that fits its consensus more tightly sets
-    aside more of the rest and counts fewer inliers.  ``max_nfev`` is the
-    iteration budget of each solve.
+    (``seed_camera.SOLVES_WITHOUT_DECISIONS``): the loss scale falls from pass to
+    pass, every solve is given every selected row, and the inliers are counted
+    over all of them.  The loss scale and each solve's guard are still read in
+    the noise level of the adjustment's own state, and the guard leaves a row
+    that is 20 noise levels or more from the solve's start out of that solve.
+    It is for an adjustment whose inlier fraction is compared with another's,
+    a release round against the scan's winner: the decisions read their bounds
+    in the noise level of the state they judge, so a state that fits its
+    consensus more tightly sets aside more of the rest and counts fewer
+    inliers.  ``max_nfev`` is the iteration budget of each solve.
 
     The step's ``inlier_count`` and ``inlier_fraction`` are replaced by the
     counts under ``ADJUST_INLIER_PX`` (``_count_inliers``).  Returns the step's
@@ -2722,8 +2725,8 @@ def adjust_point_subset(
         passes=(
             seed_camera.PLAIN_SOLVE
             if plain
-            else seed_camera.SOLVES_OVER_EVERY_ROW
-            if every_row
+            else seed_camera.SOLVES_WITHOUT_DECISIONS
+            if no_decisions
             else None
         ),
         max_iters=max_nfev,
@@ -2756,13 +2759,16 @@ def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max
     multiplies the translations by the focal over ``f_ref``, triangulates each
     of the ``n_cl`` clusters again from its observations in the posed images,
     and adjusts poses and points with the camera held, by the passes' solves
-    with no decision between them (``seed_camera.SOLVES_OVER_EVERY_ROW``), each
+    with no decision between them (``seed_camera.SOLVES_WITHOUT_DECISIONS``), each
     of at most ``max_nfev`` iterations.  The scan ranks the focals by their
-    inlier fractions, so every focal has to be fitted to and counted over the
-    same rows.  The passes' decisions set aside what does not fit at the noise
+    inlier fractions, so every focal is given the same rows and counted over
+    all of them.  The passes' decisions set aside what does not fit at the noise
     level each focal's own state measures: a focal whose consensus fits more
     tightly sets aside more of the other rows, its poses stop following them,
     and it counts fewer inliers than a focal that fits everything loosely.
+    The loss scale and each solve's guard still read that noise level: the
+    guard leaves a row 20 noise levels or more from a solve's start out of that
+    solve, and the row is counted at the last solve's residual like any other.
     ``rows`` is
     ``row_budget(posed, rank_c)``, whose ``images`` entry is the posed mask.
     The focals are evaluated in parallel, and each result is what evaluating
@@ -2783,7 +2789,7 @@ def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max
         opt_f=False,
         opt_distortion=False,
         free_points_cross=False,
-        passes=seed_camera.SOLVES_OVER_EVERY_ROW,
+        passes=seed_camera.SOLVES_WITHOUT_DECISIONS,
         max_iters=max_nfev,
         min_obs=12,
     )
@@ -6996,7 +7002,7 @@ def run_pipeline(
         # Focal scan on the widened geometry: every candidate focal starts from
         # the attempt's poses at the probe focal, and core's adjustment step at
         # several focals rescales the translations (depth scale ~ f),
-        # retriangulates and adjusts over every row at the fixed f
+        # retriangulates and adjusts at the fixed f, given every row
         # (`adjust_at_focals`).
         # Two phases: a capped-iteration pass ranks all candidates cheaply, and
         # heavier refits decide among the rungs of the refit band (neighbouring
@@ -7083,10 +7089,11 @@ def run_pipeline(
 
         inl0, f, rvec, tvec, pts = best
         print(f"scan winner: f = {f:.1f} [{elapsed():.1f}s]; releasing f")
-        # Iterated release, each round the passes' solves over every row, as
-        # the scan's readings are: a round's inlier fraction is compared with
-        # the winner's and with the other rounds', so every one of them is
-        # fitted to and counted over the same rows.  Stop when f stabilizes.
+        # Iterated release, each round the passes' solves with no decision
+        # between them, as the scan's readings are: a round's inlier fraction
+        # is compared with the winner's and with the other rounds', so every
+        # one of them is given the same rows and counted over all of them.
+        # Stop when f stabilizes.
         # The kept state is the LATEST step whose inlier fraction is within
         # REFIT_TIE of the best seen (the scan winner's included): the winner is
         # a lattice rung, not an optimum in f, so a walk that ties it is the
@@ -7106,7 +7113,7 @@ def run_pipeline(
                 pts,
                 rows,
                 opt_f=True,
-                every_row=True,
+                no_decisions=True,
                 max_nfev=30,
             )
             f, (rvec, tvec, pts) = out["focal"], out["state"]

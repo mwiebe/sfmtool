@@ -58,16 +58,19 @@ PLAIN_SOLVE = {
 }
 
 #: The solves of the adjustment in passes with no decision between them: no
-#: stuck class, no mismatch test, no track test and no consensus start.  Each
-#: pass still measures the noise level and solves at the passes' own loss
-#: scales and guard, so the fit is robust, but no observation or point is set
-#: aside between solves and no image is resected.  It is for an adjustment
-#: whose result is scored by a count over its observations and compared with
-#: another adjustment's: the decisions read their bounds in the noise level of
-#: the state they are made on, so two states that fit differently set aside
-#: different observations, and each is then fitted to and counted over its own
-#: survivors.  Passed as ``passes=`` to the adjustment step.
-SOLVES_OVER_EVERY_ROW = {
+#: stuck class, no mismatch test, no track test and no consensus start.  No
+#: observation or point is set aside between solves and no image is resected,
+#: so every solve is given the same observations and the residual of every one
+#: of them is read at the last solve.  Each pass still measures the noise level
+#: of its own state and solves at the passes' loss scale and guard, both in
+#: that noise level, and the guard leaves out of a solve, for that solve only,
+#: an observation 20 noise levels or more from where the solve starts.  It is
+#: for an adjustment whose result is scored by a count over its observations
+#: and compared with another adjustment's: the decisions read their bounds in
+#: the noise level of the state they are made on, so two states that fit
+#: differently set aside different observations, and each is then counted
+#: over its own survivors.  Passed as ``passes=`` to the adjustment step.
+SOLVES_WITHOUT_DECISIONS = {
     "classes": {"stuck_fraction": 0.0},
     "mismatch": {"set_aside_sigmas": float("inf")},
     "tracks": {"min_track": 0},
