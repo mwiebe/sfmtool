@@ -20,6 +20,21 @@ and the plain solve.
 - Effort: small to measure, medium if the refusal changes.
 - Risk: medium; the rung decides whether a hypothesis ships a lens.
 
+**The seed's scan and release counted inliers over what each adjustment's own decisions kept, and the pick's focal came out short**
+- Location: `scripts/exp_fast_seed.py` (`adjust_at_focals`, the release rounds of `release_from`); `scripts/seed_camera.py` (`SOLVES_OVER_EVERY_ROW`); `specs/core/geometry/seed-hypothesis-loop.md` § "Focal scan".
+- Problem: with the scan's readings and the release rounds in passes at their defaults, the mismatch test, the track test and the consensus start read their bounds in the noise level of each focal's own state. A focal whose consensus fits more tightly set aside more observations and counted fewer under 2 px, the scan chose a lower rung, and the release rounds' fractions fell as the fit tightened, so the release kept the rung. The pick was more than 5% short in focal on 11 of 31 captures with an unapproved reference, against 4 with the schedule.
+- Fix on this branch: the scan's readings and the release rounds run the passes' solves with no decision between them, so every focal and round is fitted to and counted over the same observations. On eleven captures run again the pick passes on 9, against 3 before the fix and 6 with the schedule ([measurements](../specs/core/geometry/seed-hypothesis-loop-measurements.md#scan-and-release-over-every-observation-2026-12-22)).
+- Left open: `DnDTabletop`'s first candidate passes but its scan spreads 2.7 points, under the 5 point bar, so it is `flat_scan` and the pick is a candidate 12.4% long, as with the schedule (8.2% long); before the fix that candidate's scan spread 6.3 points and it was the pick. `KerryPark480` passes 2 of 17 candidates, against 4 before the fix and 7 with the schedule. Only eleven of the 43 captures were run again. A common bound across a scan's focals for the decisions themselves would need a setting the passes do not have: a noise level given by the caller.
+- Effort: medium (the whole fleet, and the flat-scan bar on `DnDTabletop`).
+- Risk: medium; the scan's spread and the release decide qualification and the pick.
+
+**The pool's release and the spline rung still score or release with the decisions on**
+- Location: `scripts/exp_fast_seed.py` (`pool_near`'s free-focal adjustment, `spline_release`).
+- Problem: both release a camera in passes at their defaults. The spline rung compares two arms' medians and valid counts, each over what its own decisions kept, which is the population problem of the scan; the finding above on the rung's set-aside points is one part of it. The pool's release is not compared with another adjustment, so only its released focal is at stake.
+- Proposed fix: measure the spline rung's verdicts and the pool's released focals with the solves over every row.
+- Effort: small to measure.
+- Risk: medium; the rung decides whether a hypothesis ships a lens.
+
 ## Hygiene
 
 **Two files of `scripts/seed_relax` are not in ruff's format, and the format and lint tasks do not cover `scripts/`**
