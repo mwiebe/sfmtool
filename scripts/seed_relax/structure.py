@@ -266,7 +266,7 @@ def estimate_points(
     the census of how each one was decided.  ``bar_px`` is the reprojection
     bound a fresh estimate has to clear before it is called finite; ``None``
     asks for no such bound, which is what a re-estimation of a settled state
-    wants (the adjustment has already trimmed those observations).
+    wants.
 
     A cluster no observation names has no ray and comes back the canonical
     forward bearing, which is the relaxation's ``few = bearing`` setting.
