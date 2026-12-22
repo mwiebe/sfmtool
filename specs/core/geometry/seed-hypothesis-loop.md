@@ -284,10 +284,16 @@ solve over all of them ends at its iteration budget far from a fit.
 The readings of a focal scan and the release rounds run the passes' solves
 with no decision between them: each pass measures the noise level and solves
 at the passes' loss scale and guard, and no observation or point is set
-aside, no image is resected and the points are not placed again first. The
-scan ranks focals by their inlier fractions and the release compares each
-round's fraction with the winner's, so every one of those adjustments has to
-be fitted to the same observations and counted over them. The decisions read
+aside between solves, no image is resected and the points are not placed
+again first. The scan ranks focals by their inlier fractions and the release
+compares each round's fraction with the winner's, so every one of those
+adjustments is given the same observations and its inliers are counted over
+all of them, at the residuals of its last solve. One part of the fit still
+reads the adjustment's own noise level: each solve's guard leaves out of that
+solve an observation 20 noise levels or more from where the solve starts,
+and the loss scale is in noise levels too. An observation the guard leaves
+out is tested again by the next solve's guard and is counted like any other.
+The decisions read
 their bounds in the noise level of the state they judge. An adjustment whose
 consensus fits more tightly measures a lower noise level, sets aside more of
 the remaining observations, stops following them, and counts fewer
