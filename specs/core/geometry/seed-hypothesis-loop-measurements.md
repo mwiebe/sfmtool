@@ -347,3 +347,49 @@ Qualified candidates in the base set go from 6 post-A to 8 post-B, and the base 
 - The ordinary resection floor of 10 on the first 8 px solve: `KerryPark480`'s image 8 resects with exactly 10 of 73 on the base file. One survivor fewer sends it to the retry, which keeps 18 observations within 8 px in an offline solve, over that image's retry floor of 8.
 - `KerryPark480` drop non-movers s2, whose `h00` fails at a 5.99% median centre error on the current resection kernel and passed at 1.68% on the one before it (item 3), is a margin like drop non-movers s3 in the [section after milestone B](#pick-stability-after-milestone-b-2026-10-09), which passed there at 4.25%. What it depends on is the rotation core's accuracy on fisheye captures: the core's median centre error is about 10%, and its resections can end three trim rounds with the kept set still changing.
 - The gauge pair's parallax floor of 1.0° (`KerryPark480` pair (0, 1) at 1.48° or 0.69 to 0.71°), unchanged since [the first section](#pick-stability-under-small-changes-to-the-cluster-file-2026-10-09).
+
+## Scan and release over every observation (2026-12-22)
+
+**Question.** With the focal scan's readings and the release rounds run as the adjustment in passes at its defaults, the first qualified candidate's focal was short of the reference by more than 5% on 11 of 31 captures with an unapproved reference, against 4 with the pixel trim schedule the passes replaced, and long by more than 5% on none, against 3. Which part of the passes moves it, and does a scan fitted to and counted over every observation remove it?
+
+**Method.** The seed ran on five captures with every call of the scan and of the release recorded (arguments and results). Each capture's first eight coarse scans, each a seed window of 13 or 14 posed images and about 2500 to 3400 observations, were then replayed offline from the recorded poses through the extension, the refit, the winner and the three release rounds, under settings of the passes. The focal error is against the focal of the capture's reference reconstruction. *Decisions on* is the passes at their defaults. *Solves only* is the passes with the stuck class, the mismatch test, the track test and the consensus start off, so each pass measures the noise level and solves at the passes' loss scale and guard, and nothing is set aside between solves. The other rows turn one decision back on.
+
+**What the decisions do to a reading.** On the first candidate of `20240618_001255975~2`, whose reference focal is near the 6716 px rung, the five rungs from 4416 to 7724 px end with decisions on at noise levels of 0.317, 0.260, 0.252, 0.202 and 0.195 px, with 1346, 982, 1016, 1265 and 1243 of 2781 adjusted observations set aside as mismatches or with their point, and inlier fractions of 53.8, 59.5, 59.3, 55.9 and 56.9%. The rungs that fit their consensus most tightly set aside the most and count the fewest. Of the observations set aside as mismatches, 8 to 22 per rung are within 2 px at the adjusted state: once set aside they no longer hold the poses, so counting them again at the final state does not restore the ranking (57.1, 63.3, 63.5, 61.3, 61.4% with the set-aside points triangulated again). Solves only gives 55.5, 72.5, 73.4, 66.0, 59.1% on the first scan of `20240915_071403318`, whose reference is between the second and third rungs, where decisions on gives 45.6, 35.6, 35.2, 29.0, 23.4%.
+
+**Replay, focal error of the state the release keeps, %.**
+
+| capture | first candidate, decisions on → solves only | median of the absolute error over 8 scans, decisions on → solves only | with the consensus start / mismatch test / track test on |
+|---|---|---|---|
+| `20240915_071403318` | −20.2 → −2.3 | 8.2 → 2.3 | 3.9 / 2.8 / 1.9 |
+| `MossyRailing` | −18.2 → −4.5 | 5.9 → 6.2 | 7.0 / 7.1 / 6.5 |
+| `MurdoSmallAntiqueCat` (7 scans) | −8.2 → −4.1 | 8.2 → 5.6 | 7.9 / 5.1 / 7.0 |
+| `20240618_001255975~2` | −25.8 → −1.8 | 14.6 → 17.0 | 14.6 / 13.8 / 15.3 |
+| `20240906_081206935` | −2.1 → +1.9 | 8.4 → 1.9 | 4.2 / 10.0 / 1.8 |
+
+The stuck class changes no figure. With decisions on in the release, a round's fraction is often under the winner's by more than the tie, so the release keeps the scan's rung: on the second candidate of `20240915_071403318` the winner reads 63.9% and three rounds that move the focal from 2904 to 2732 px, towards the reference, read 59.2, 56.2 and 54.4%. With solves only for the scan and decisions on for the release, the median absolute error on that capture is 5.6%, against 2.3% with solves only for both. On `20240618_001255975~2`, three of the eight scans run to the top of the extended window under solves only (+72%); their coarse spreads are 3 to 5 points, so they carry the `flat_scan` or `edge_scan` flag and do not qualify.
+
+**Seed runs.** The whole seed on eleven captures, with the trim schedule (*schedule*), with the scan and release in passes with decisions on (*decisions on*) and with solves only (*solves only*). A candidate passes within 1° of median rotation, 5% of the extent in median centre and 5% in focal of the reference. *Approved* marks a reference a person approved.
+
+| capture | candidates passing, schedule / decisions on / solves only | pick, schedule | pick, decisions on | pick, solves only |
+|---|---|---|---|---|
+| `20240915_071403318` | 12 / 15 / 18 of 49 | pass, +2.4% | fail, 5.75°, −20.5% | pass, +0.5% |
+| `20240618_001255975~2` | 5 / 4 / 5 of 46 or 47 | fail, 4.36°, −6.3% | fail, −26.0% | pass, −2.1% |
+| `MossyRailing` | 17 / 7 / 8 of 49 | pass, −2.2% | fail, −15.0% | pass, −1.1% |
+| `20240906_081206935` | 20 / 13 / 17 of 49 | pass, +1.7% | fail, −6.8% | pass, +0.1% |
+| `20250712_204251146` | 20 / 15 / 15 of 44 or 45 | fail, 4.05°, +8.4% | fail, −14.6% | fail, −9.0% |
+| `MurdoSmallAntiqueCat` (approved) | 6 / 9 / 12 of 44 or 45 | pass, −1.0% | fail, −6.2% | pass, −3.3% |
+| `SeoulBull` (approved) | 3 / 2 / 3 of 7 | pass, +4.5% | pass, +2.5% | pass, +2.3% |
+| `KerryPark480` (approved) | 7 / 4 / 2 of 17 or 19 | fail, centre 12.7%, −0.1% | fail, 2.83°, centre 16.4%, −6.9% | fail, centre 19.4%, +0.2% |
+| `fleetws` (approved) | 12 / 11 / 12 of 16 or 17 | pass, +3.7% | fail, 1.04°, +1.6% | pass, +1.2% |
+| `DnDTabletop` (approved) | 8 / 12 / 11 of 46 or 47 | fail, +8.2% | pass, +1.5% | fail, +12.4% |
+| `OmniHilltop` (approved) | 23 / 23 / 24 of 40 or 41 | fail, 1.56° | pass, +1.4% | pass, +1.1% |
+
+**What changed.** The pick passes on 9 of the 11 with solves only, on 3 with decisions on and on 6 with the schedule.
+
+**Remaining edges.**
+
+- `DnDTabletop`: the first candidate passes at −2.6% in focal with solves only, but its coarse scan spreads 2.7 points, so it is `flat_scan` and does not qualify, as with the schedule; the pick is the second candidate, whose scan reads 85.2, 86.0 and 84.9% at 2904, 3339 and 3840 px around a reference near 2830 px. With decisions on the first candidate's scan spread 6.3 points and it qualified.
+- `KerryPark480`: no pick is within the centre bar under any of the three, and 2 candidates pass with solves only against 4 with decisions on and 7 with the schedule. Its seed starts from the rotation core, whose settling adjustment still runs in passes.
+- `20250712_204251146`: the pick is 9.0% short with solves only.
+- The spline rung and the pool's release still run in passes with decisions on.
+

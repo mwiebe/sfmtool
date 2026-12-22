@@ -274,13 +274,32 @@ which between solves set aside the observations and points that do not fit
 at the noise level they measure and resect the images few of whose
 observations fit
 ([bundle-adjustment.md § The passes](bundle-adjustment.md#the-passes)). The
-readings of a focal scan, the release rounds and the spline rung run in
-passes: each scores or releases a camera on a state that is near its answer,
-and mismatched observations left in the solve would lower every focal's score
-alike and bend a released lens. The rotation core's settling adjustment also
+spline rung runs in passes: it releases a lens on a state that is near its
+answer, and mismatched observations left in the solve would bend the lens.
+The rotation core's settling adjustment also
 runs in passes: its start has translations resected against a first
 triangulation and rows that are off by tens to hundreds of pixels, and one
-solve over all of them ends at its iteration budget far from a fit. Every
+solve over all of them ends at its iteration budget far from a fit.
+
+The readings of a focal scan and the release rounds run the passes' solves
+with no decision between them: each pass measures the noise level and solves
+at the passes' loss scale and guard, and no observation or point is set
+aside, no image is resected and the points are not placed again first. The
+scan ranks focals by their inlier fractions and the release compares each
+round's fraction with the winner's, so every one of those adjustments has to
+be fitted to the same observations and counted over them. The decisions read
+their bounds in the noise level of the state they judge. An adjustment whose
+consensus fits more tightly measures a lower noise level, sets aside more of
+the remaining observations, stops following them, and counts fewer
+observations under 2 px than one that fits everything loosely; and an
+adjustment at a wrong focal can set aside the observations that show the
+focal is wrong. With the decisions on, the first candidate's scan and release
+on five phone captures ended 2% to 26% under the reference focal, and the
+release rounds' fractions fell from round to round as the fit tightened, so the
+release kept the scan's rung; with them off the same five end within 5% of it
+([measurements](seed-hypothesis-loop-measurements.md#scan-and-release-over-every-observation-2026-12-22)).
+
+Every
 other adjustment before the scan is one plain solve over every selected
 observation, with nothing set aside and no image resected (the passes with
 one pass and every decision step off): a window seed from a factorization or
