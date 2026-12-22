@@ -860,6 +860,9 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
     peripheral = r_obs >= np.quantile(r_obs, BSPLINE_PERIPHERAL_Q)
 
     def arm(opt_bspline):
+        # In passes: the state comes from the focal release and is near its
+        # answer, and a lens solved over the mismatches the passes set aside
+        # would bend to fit them.
         return adjust_point_subset(
             B.make_cam_bspline(f0, zero, d_max),
             obs_c,
@@ -871,7 +874,6 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
             rows,
             opt_f=True,
             opt_distortion=opt_bspline,
-            schedule=((12.0, 2.0), (4.0, 1.0)),
             max_nfev=30,
         )
 
@@ -923,11 +925,20 @@ def spline_release(obs_c, obs_i, u, rvec, tvec, pts, f0, posed, rank_c):
     f_chart = float(out["focal"])
     f_eq = equivalent_focal(B, f_chart, coeffs, d_max, r_obs, f0)
     # The step returns a residual per observation; the scores and the
-    # peripheral mask are over the adjusted rows, in their order.
-    res_ctl = np.asarray(ctl["residual_norms"], dtype=np.float64)[live]
-    res_out = np.asarray(out["residual_norms"], dtype=np.float64)[live]
-    medc, perc, nfinc = spline_scores(res_ctl, peripheral)
-    med1, per1, nfin1 = spline_scores(res_out, peripheral)
+    # peripheral mask are over the adjusted rows, in their order.  A point the
+    # passes of either arm set aside comes back unplaced, with no residual, so
+    # both arms are scored over the rows of the points neither set aside: the
+    # valid counts then differ only by the observations an arm's lens put
+    # outside its domain or behind the camera, which is what the "domain"
+    # verdict below reads.
+    set_aside = np.union1d(
+        ctl["passes"]["points_set_aside"], out["passes"]["points_set_aside"]
+    )
+    scored = ~np.isin(obs_c[live], set_aside)
+    res_ctl = np.asarray(ctl["residual_norms"], dtype=np.float64)[live][scored]
+    res_out = np.asarray(out["residual_norms"], dtype=np.float64)[live][scored]
+    medc, perc, nfinc = spline_scores(res_ctl, peripheral[scored])
+    med1, per1, nfin1 = spline_scores(res_out, peripheral[scored])
     report = (
         f"median {medc:.3f} -> {med1:.3f} px, peripheral {perc:.3f} -> "
         f"{per1:.3f} px, valid {nfinc} -> {nfin1}, f {f0:.1f} -> {f_chart:.1f} "
@@ -1443,7 +1454,7 @@ def rotation_core(o_c, o_i, o_u, nw, n_cl, f0):
     (specs/core/geometry/rotation-init.md): far-field conjugate homographies fix a
     rotation skeleton (spanning tree + chordal-mean averaging), the near
     field seeds the baseline and structure, translation grows by
-    rotation-locked resection, and the finishing staged BA models the far
+    rotation-locked resection, and the finishing adjustment models the far
     field at infinity (which is what keeps the scale gauge from collapsing
     the core to a panorama).  Adapts the kernel's posed-subset dict to
     grow_to_cap's per-hypothesis candidate tuple.
@@ -2168,8 +2179,15 @@ def rotation_core_rays(obs_c, obs_i, u, n_img, n_cl, f, max_pairs=120):
     live = ~np.isnan(pts[obs_c, 0]) & posed[obs_i]
     if live.sum() < 30:
         return None
+    # In passes, unlike the other window seeds.  The core poses every frame it
+    # can by rotation-locked resection against a first triangulation, and its
+    # rows are off by a median near 20 px, some by hundreds (KerryPark480).
+    # One solve over all of them ends at its iteration budget still near
+    # 20 px.  The passes' guard and mismatch test take the worst rows out
+    # before the fit is scored, and the score is what the measurability gate
+    # reads.
     inl, rvec, tvec, pts = window_seed_adjust(
-        f, obs_c, obs_i, u, rvec, tvec, pts, posed
+        f, obs_c, obs_i, u, rvec, tvec, pts, posed, plain=False
     )
     par = core_parallax(rvec, tvec, pts, posed, obs_c, obs_i)
     med_inl = float(np.median(accepted)) if accepted else 1.0
@@ -2618,8 +2636,27 @@ def all_rows(posed):
     }
 
 
-# The trim and loss scale, in pixels, of each round of a budgeted adjustment.
-ADJUST_SCHEDULE = ((50.0, 5.0), (12.0, 2.0), (4.0, 1.0))
+# The bound, in pixels, under which an adjusted observation counts as an
+# inlier of the seed's scores.  One bound for every adjustment, so that the
+# fractions of different candidates, focals and stages compare.
+ADJUST_INLIER_PX = 2.0
+
+
+def _count_inliers(out):
+    """Count ``out``'s inliers again under ``ADJUST_INLIER_PX``, in place.
+
+    The adjustment step counts inliers within five noise levels of its own
+    adjusted state, a bound that widens with the misfit.  The seed compares the
+    fractions of candidates that fit differently and reads them against fixed
+    bars, so it counts the step's residual norms under one bound in pixels.  An
+    observation the step was not given, and one whose point the passes set
+    aside, has an infinite norm and is not an inlier."""
+    res = np.asarray(out["residual_norms"], dtype=np.float64)
+    out["inlier_count"] = int(np.count_nonzero(res < ADJUST_INLIER_PX))
+    out["inlier_fraction"] = out["inlier_count"] / max(
+        int(out["inlier_denominator"]), 1
+    )
+    return out
 
 
 def _rotation_vectors(quaternions):
@@ -2639,7 +2676,7 @@ def adjust_point_subset(
     rows,
     opt_f,
     opt_distortion=False,
-    schedule=ADJUST_SCHEDULE,
+    plain=False,
     max_nfev=60,
 ):
     """Every bundle adjustment of the seed but the fixed-focal evaluations of a
@@ -2649,7 +2686,18 @@ def adjust_point_subset(
     rotation-vector poses, under ``cam``.  ``rows`` holds the step's selection
     arguments, ``row_budget(posed, rank_c)`` or ``all_rows(posed)``.
 
-    Returns the step's dict with four entries added: ``rvec``, the adjusted
+    The step adjusts in passes: between solves it measures the noise level,
+    sets aside the observations and points that do not fit at it, and resects
+    the images few of whose observations fit.  That cleans a state already
+    near its answer.  ``plain`` asks instead for one solve over every selected
+    row with nothing set aside (``seed_camera.PLAIN_SOLVE``), for a state whose
+    cameras may still be misplaced: there the observations the passes would set
+    aside are the ones that show the error.  ``max_nfev`` is the iteration
+    budget of each solve.
+
+    The step's ``inlier_count`` and ``inlier_fraction`` are replaced by the
+    counts under ``ADJUST_INLIER_PX`` (``_count_inliers``).  Returns the step's
+    dict with four entries added: ``rvec``, the adjusted
     rotations as rotation vectors; ``state``, the tuple ``(rvec, translations,
     points)``; and the solved camera's ``focal`` and ``bspline_coefficients``."""
     out = bundle_adjust_point_subset(
@@ -2663,12 +2711,11 @@ def adjust_point_subset(
         opt_f=opt_f,
         opt_distortion=opt_distortion,
         free_points_cross=False,
-        schedule=[(float(t), float(s)) for t, s in schedule],
+        passes=seed_camera.PLAIN_SOLVE if plain else None,
         max_iters=max_nfev,
-        min_track=2,
         min_obs=12,
-        inlier_px=2.0,
     )
+    _count_inliers(out)
     out["rvec"] = _rotation_vectors(out["quaternions_wxyz"])
     out["state"] = (out["rvec"], out["translations"], out["points"])
     out["focal"], out["bspline_coefficients"] = seed_camera.focal_and_spline(
@@ -2694,14 +2741,18 @@ def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max
     focal of ``focals``, under the context camera at that focal, the step
     multiplies the translations by the focal over ``f_ref``, triangulates each
     of the ``n_cl`` clusters again from its observations in the posed images,
-    and adjusts poses and points with the camera held, in the rounds of
-    ``ADJUST_SCHEDULE`` with at most ``max_nfev`` iterations each.  ``rows`` is
+    and adjusts poses and points with the camera held, in passes whose solves
+    take at most ``max_nfev`` iterations each.  The scan ranks the focals by
+    their inlier fractions, so it needs the passes: they set aside the
+    mismatched observations before the fit is scored, at every focal alike.
+    ``rows`` is
     ``row_budget(posed, rank_c)``, whose ``images`` entry is the posed mask.
     The focals are evaluated in parallel, and each result is what evaluating
     that focal alone gives.  No argument is changed.
 
     Returns, per focal in the order given, the tuple ``(inlier fraction,
-    focal, rvec, translations, points)`` of the adjusted state."""
+    focal, rvec, translations, points)`` of the adjusted state, the fraction
+    counted under ``ADJUST_INLIER_PX`` (``_count_inliers``)."""
     outs = bundle_adjust_point_subset_at_focals(
         [make_cam(f) for f in focals],
         make_cam(f_ref),
@@ -2714,15 +2765,12 @@ def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max
         opt_f=False,
         opt_distortion=False,
         free_points_cross=False,
-        schedule=[(float(t), float(s)) for t, s in ADJUST_SCHEDULE],
         max_iters=max_nfev,
-        min_track=2,
         min_obs=12,
-        inlier_px=2.0,
     )
     return [
         (
-            float(out["inlier_fraction"]),
+            float(_count_inliers(out)["inlier_fraction"]),
             f,
             _rotation_vectors(out["quaternions_wxyz"]),
             out["translations"],
@@ -2732,10 +2780,16 @@ def adjust_at_focals(focals, f_ref, obs_c, obs_i, u, rvec, tvec, n_cl, rows, max
     ]
 
 
-def window_seed_adjust(f, obs_c, obs_i, u, rvec, tvec, pts, posed):
+def window_seed_adjust(f, obs_c, obs_i, u, rvec, tvec, pts, posed, plain=True):
     """The fixed-focal adjustment that settles a window seed, with no row
-    budget.  Returns ``(share of the adjusted rows with a residual under 2 px,
-    rvec, tvec, pts)``."""
+    budget.
+
+    It is one plain solve over every row unless ``plain`` is false: a window
+    seed's first poses come from a factorization or a ray pair and may be far
+    off, and the passes would set aside the observations that show it.
+
+    Returns ``(share of the adjusted rows with a residual under 2 px, rvec,
+    tvec, pts)``."""
     out = adjust_point_subset(
         make_cam(f),
         obs_c,
@@ -2746,7 +2800,7 @@ def window_seed_adjust(f, obs_c, obs_i, u, rvec, tvec, pts, posed):
         pts,
         all_rows(posed),
         opt_f=False,
-        schedule=((30.0, 3.0), (8.0, 1.5)),
+        plain=plain,
         max_nfev=30,
     )
     n_rows = int(np.count_nonzero(out["observation_in_adjustment"]))
@@ -2870,7 +2924,10 @@ def _grow_one(cand, f0, obs_c, obs_i, u, n_img, n_cl, cap, rank):
                 pts,
                 row_budget(posed, rank_c),
                 opt_f=False,
-                schedule=((30.0, 3.0), (8.0, 1.5)),
+                # One plain solve: the images just resected sit on structure
+                # from a narrow seed, and their misfit is what has to move the
+                # earlier poses and points.
+                plain=True,
                 max_nfev=30,
             )
             rvec, tvec, pts = out["state"]
@@ -2974,7 +3031,11 @@ def widen(
             pts,
             row_budget(posed, rank_c),
             opt_f=False,
-            schedule=((12.0, 2.0), (4.0, 1.0)),
+            # One plain solve: a far rung is there to break the structure's
+            # bas-relief compensation, so its observations disagree with the
+            # state by design.  The passes would set them aside, or resect the
+            # image back onto the structure it is meant to correct.
+            plain=True,
             max_nfev=30,
         )
         rvec, tvec, pts = out["state"]
@@ -5286,7 +5347,9 @@ def pool_near(rung, k, g, d, f0):
                 pts,
                 row_budget(posed, rank_c),
                 opt_f=False,
-                schedule=((12.0, 2.0), (4.0, 1.0)),
+                # One plain solve, as the capture's own probes take: a probe
+                # is a grown seed at an unscanned focal.
+                plain=True,
                 max_nfev=30,
             )
             rvec, tvec, pts = out["state"]
@@ -6358,7 +6421,12 @@ def run_pipeline(
                             pts,
                             row_budget(posed, rank_c),
                             opt_f=False,
-                            schedule=((12.0, 2.0), (4.0, 1.0)),
+                            # One plain solve: a probe is a grown seed at the
+                            # probe focal, before any scan, and either mirror
+                            # hypothesis may be the wrong one.  Its score is
+                            # the share of every row the solve fits, which
+                            # needs no observation set aside first.
+                            plain=True,
                             max_nfev=30,
                         )
                         rvec, tvec, pts = out["state"]
@@ -6909,7 +6977,7 @@ def run_pipeline(
         # Focal scan on the widened geometry: every candidate focal starts from
         # the attempt's poses at the probe focal, and core's adjustment step at
         # several focals rescales the translations (depth scale ~ f),
-        # retriangulates and runs the staged fixed-f BA (`adjust_at_focals`).
+        # retriangulates and adjusts in passes at the fixed f (`adjust_at_focals`).
         # Two phases: a capped-iteration pass ranks all candidates cheaply, and
         # heavier refits decide among the rungs of the refit band (neighbouring
         # candidates can rank within a point of each other — DinoLedge flips at
@@ -6995,9 +7063,10 @@ def run_pipeline(
 
         inl0, f, rvec, tvec, pts = best
         print(f"scan winner: f = {f:.1f} [{elapsed():.1f}s]; releasing f")
-        # Iterated release: full schedule (the wide first trim + inter-round
-        # retriangulation is what lets f keep walking — the structure absorbs a
-        # wrong f and must be re-formed as f moves).  Stop when f stabilizes.
+        # Iterated release, in passes, which place the points again before
+        # their first solve and re-triangulate the points they set aside: the
+        # structure absorbs a wrong f and must be re-formed as f moves.  Stop
+        # when f stabilizes.
         # The kept state is the LATEST step whose inlier fraction is within
         # REFIT_TIE of the best seen (the scan winner's included): the winner is
         # a lattice rung, not an optimum in f, so a walk that ties it is the
@@ -7028,7 +7097,7 @@ def run_pipeline(
             # Downward the same bas-relief freedom lets the release walk a long
             # way below the scan winner (20240918_074134864: winner 2878.9 at
             # +3.3% released to 2078.1 at -25%).  Either way the walk
-            # contradicts the scan's trim-consistent fixed-f ranking, which is
+            # contradicts the scan's fixed-f ranking under the passes, which is
             # the more trustworthy measurement, so the band is symmetric; every
             # legitimate walk observed stayed within +/-10%.  The absolute
             # floor stays as a plausibility bound — FOV-derived under an

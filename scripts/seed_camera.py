@@ -26,7 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from sfmtool.geometry import (
     CameraIntrinsics,
-    bundle_adjust as _bundle_adjust,
+    bundle_adjust_in_passes,
     triangulate_unplaced_points,
 )
 
@@ -37,7 +37,25 @@ from sfmtool.geometry import (
 # never what the seed pipeline uses.
 WS = Path(sys.argv[1] if len(sys.argv) > 1 else "e_seoul_ws")
 F_GRID = [0.55, 0.7, 0.9, 1.2, 1.6]  # focal candidates, in units of max(w, h)
-TRIM_PX = 4.0  # BA inter-round observation trim threshold
+TRIM_PX = 4.0  # the reprojection bound the dense structure keeps a row under
+
+#: One plain solve over every observation, as settings of the adjustment in
+#: passes: one pass with no guard, no stuck class, no mismatch test, no track
+#: test and no consensus start, which is the plain solve at the noise level of
+#: the start (specs/core/geometry/bundle-adjustment.md, "The passes").  Nothing
+#: is set aside and no image is resected.  It is for a state whose cameras may
+#: still be misplaced, where the observations the passes would set aside are
+#: the ones that show the error; the passes are for a state near its answer.
+#: Passed as ``passes=`` to the adjustment step and as keywords to
+#: ``bundle_adjust_in_passes``.
+PLAIN_SOLVE = {
+    "max_passes": 1,
+    "guard_sigmas": float("inf"),
+    "classes": {"stuck_fraction": 0.0},
+    "mismatch": {"set_aside_sigmas": float("inf")},
+    "tracks": {"min_track": 0},
+    "consensus_start": False,
+}
 
 
 # The whole seed pipeline works in the CANONICAL camera frame (-Z forward, +Y
@@ -276,23 +294,38 @@ def bundle_adjust_one_camera(
     obs_image,
     obs_point,
     *,
+    plain,
     free_points_cross=False,
     **kwargs,
 ):
     """The native bundle adjustment with every image taken through ``camera``.
 
-    The seed adjusts under one camera.  The binding takes a camera list and the
+    The seed adjusts under one camera.  The binding
+    (``sfmtool.geometry.bundle_adjust_in_passes``) takes a camera list and the
     index of each image's camera, and returns the solved cameras; this passes
-    the one camera for every image and also returns the solved camera's
-    ``focal`` and ``bspline_coefficients`` (empty for a model with no spline),
-    which is what the seed reads off an adjustment.
+    the one camera for every image and returns the dict of the last solve
+    (poses, points, ``residual_norms`` for every observation, ``cameras``)
+    with three entries added: the solved camera's ``focal`` and
+    ``bspline_coefficients`` (empty for a model with no spline), which is what
+    the seed reads off an adjustment, and ``passes``, the binding's whole
+    result.
+
+    ``plain`` chooses the adjustment, and has no default so that every caller
+    says which it is: ``True`` is one plain solve over every observation with
+    nothing set aside (``PLAIN_SOLVE``), ``False`` the passes at their
+    defaults.  A point or an observation the passes set aside stays in the
+    arrays, with its residual norm at the adjusted state.
+
+    Where the start has no residual to measure a noise level over, no solve
+    runs: the state comes back as it went in and every residual norm is
+    ``+inf``.
 
     ``free_points_cross`` is off here, where the binding's own default is on:
     the seed hands its at-infinity marks in as the representation each point
     keeps for the whole solve (a direction stays a direction, a position a
     position).  Every other keyword passes through unchanged."""
     n_img = np.asarray(quaternions_wxyz).shape[0]
-    out = _bundle_adjust(
+    result = bundle_adjust_in_passes(
         [camera],
         np.zeros(n_img, dtype=np.uint32),
         quaternions_wxyz,
@@ -302,8 +335,25 @@ def bundle_adjust_one_camera(
         obs_image,
         obs_point,
         free_points_cross=free_points_cross,
+        **(PLAIN_SOLVE if plain else {}),
         **kwargs,
     )
+    out = result["solve"]
+    if out is None:
+        at_infinity = kwargs.get("point_at_infinity")
+        out = {
+            "cameras": [camera],
+            "quaternions_wxyz": np.array(quaternions_wxyz, dtype=np.float64),
+            "translations": np.array(translations, dtype=np.float64),
+            "points": np.array(points, dtype=np.float64),
+            "point_at_infinity": (
+                np.zeros(len(points), dtype=bool)
+                if at_infinity is None
+                else np.array(at_infinity, dtype=bool)
+            ),
+            "residual_norms": np.full(len(obs_image), np.inf),
+        }
+    out["passes"] = result
     out["focal"], out["bspline_coefficients"] = focal_and_spline(out["cameras"][0])
     return out
 

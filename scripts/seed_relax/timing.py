@@ -11,7 +11,7 @@ package holds no totals of its own.  With no sink installed the timer measures
 nothing and every stage runs exactly as it ships.
 
 ``bundle_adjust`` is the native adjustment behind that same clock.  The chain
-adjusts in four places (the lens on the bearings, the relaxation's own staged
+adjusts in four places (the lens on the bearings, the relaxation's own
 adjustment, the held adjustments of the fill-in and the hand-over, and the late
 release), so which stage is expensive does not by itself say whether the
 adjustment is the expense: every one of them imports the adjustment from here,
@@ -58,7 +58,11 @@ def bundle_adjust(*args, **kwargs):
     Imported by every module in the package that adjusts, in place of the
     kernel itself, so the adjustment's own wall time is one bucket wherever in
     the chain it was paid.  It is the one-camera form
-    (`seed_camera.bundle_adjust_one_camera`), with the free-point crossing off."""
+    (`seed_camera.bundle_adjust_one_camera`), with the free-point crossing off.
+    Each caller passes ``plain``: the adjustments of poses and points under a
+    held lens are one plain solve each, since the state is still being relaxed
+    from a rotation-only start, and the two that read the lens run in passes,
+    since a lens solved over mismatched observations bends to fit them."""
     from seed_camera import bundle_adjust_one_camera
 
     with stage("relax.bundle_adjust"):

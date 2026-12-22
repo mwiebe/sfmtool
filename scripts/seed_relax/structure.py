@@ -8,7 +8,7 @@ Provenance, rewritten to share one estimation loop: the study's
 `v2/v2lib.py` (`state_rows` 334-345, `centres_of` 348-351, `world_rays`
 354-358, `reprojection` 361-370, `retriangulate_state` 373-470) and
 `relax.py` (`build_ba_inputs` 150-183, `stage_adjust` 186-201,
-`later_schedule` 204-216, `grow_more` 219-244).  The two per-point loops in
+`grow_more` 219-244).  The two per-point loops in
 `v2lib.retriangulate_state` (396-439) and `densifylib.triangulate_ring`
 (297-338) are the same loop with an optional reprojection bar; both are the
 core's `reconstruction::point_estimation` kernel, reached here through
@@ -329,15 +329,18 @@ def build_ba_inputs(m, placed, pts):
     }
 
 
-def stage_adjust(m, inp, schedule=None):
-    """The shipped staged bundle adjustment, lens held.
+def stage_adjust(m, inp):
+    """One plain bundle adjustment solve over every row, lens held.
+
+    The centres come from pairwise directions on a rotation-only start and may
+    be misplaced, so nothing is set aside: the observations that fit worst are
+    the ones that show where a centre is wrong.
 
     Points marked at infinity stay directions and contribute rotation only,
     which is what keeps a member whose far field is most of its evidence from
     having that field dragged into a depth it never measured."""
     from .timing import bundle_adjust
 
-    kw = {} if schedule is None else {"schedule": schedule}
     return bundle_adjust(
         m.camera,
         np.ascontiguousarray(inp["quats"]),
@@ -347,25 +350,8 @@ def stage_adjust(m, inp, schedule=None):
         inp["obs_image"],
         inp["obs_point"],
         point_at_infinity=inp["at_inf"],
-        **kw,
+        plain=True,
     )
-
-
-def later_schedule(resid, schedule=None):
-    """The stages of the shipped schedule a settled state still contains.
-
-    Restarting a converged adjustment at the loosest stage re-admits
-    everything the previous round trimmed, so a later round runs only the
-    stages whose trim bound is at or below the residual the state actually
-    carries, its own 99th percentile, and never fewer than the final stage."""
-    full = _ev().SETTLE_SCHEDULE if schedule is None else list(schedule)
-    resid = np.asarray(resid, float)
-    fin = resid[np.isfinite(resid)]
-    if not len(fin):
-        return None
-    bar = float(np.percentile(fin, 99))
-    keep = [s for s in full if s[0] <= bar]
-    return keep or [full[-1]]
 
 
 def grow_more(m, per_frame, placed, pts, min_pts=None):

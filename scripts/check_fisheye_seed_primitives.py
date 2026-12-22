@@ -659,7 +659,7 @@ def run_release_suite():
     recovers a PERTURBED focal (the kernel's ``opt_f`` now admits
     EQUIDISTANT_FISHEYE, and its analytic focal column is exact for the map);
     and the same solve with ``opt_f = False`` returns the input focal
-    untouched, so the release is what moves it and not the trim schedule."""
+    untouched, so the release is what moves it and not the adjustment's passes."""
     print("\nPhase 3b — equidistant focal scan and release")
     B._CAM_WH = WH
     F.set_camera_context("SFMTOOL_FISHEYE", F_EQUI)
@@ -736,15 +736,20 @@ def run_release_suite():
         f"median {np.median(res[np.isfinite(res)]):.3e} px, inlier<2px "
         f"{100 * inl:.1f}%",
     )
-    d_rot = np.degrees(
-        (Rotation.from_rotvec(rv_r).inv() * Rotation.from_matrix(s["rot"])).magnitude()
-    ).max()
+    # Each rotation relative to the first image's: the passes place the points
+    # again before their first solve, which can turn the whole scene, and that
+    # is a change of gauge, not a bend.
+    rel_r = Rotation.from_rotvec(rv_r) * Rotation.from_rotvec(rv_r[0]).inv()
+    rel_0 = Rotation.from_matrix(s["rot"]) * Rotation.from_matrix(s["rot"][0]).inv()
+    d_rot = np.degrees((rel_r.inv() * rel_0).magnitude()).max()
     check(d_rot < 0.05, "the release did not bend the rotations", f"{d_rot:.2e} deg")
 
-    # The step against the kernel it runs.  Under the row budget, with no cap
+    # The step against the passes it runs.  Under the row budget, with no cap
     # binding, the step is given every row of a cluster with two observations.
-    # It has to return what the kernel returns for those rows, bit for bit, as
+    # It has to return what the passes return for those rows, bit for bit, as
     # rotation vectors, and score them over every observation of the scene.
+    # A point none of those rows names comes back unplaced from the step and
+    # as it went in from the passes.
     rank_o = -np.bincount(s["obs_c"], minlength=s["n_cl"])[s["obs_c"]].astype(float)
     rank_c = F.cluster_rank(s["obs_c"], rank_o, s["n_cl"])
     rows = np.bincount(s["obs_c"], minlength=s["n_cl"])[s["obs_c"]] >= 2
@@ -756,14 +761,15 @@ def run_release_suite():
         np.ascontiguousarray(s["u"][rows]),
         s["obs_i"][rows].astype(np.uint32),
         s["obs_c"][rows].astype(np.uint32),
+        plain=False,
         opt_f=True,
-        schedule=[(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)],
         max_iters=60,
     )
     res_ref = np.asarray(ref["residual_norms"])
     budget = F.row_budget(posed, rank_c)
     out = F.adjust_point_subset(F.make_cam(f_start), *args, budget, opt_f=True)
     res_step = np.asarray(out["residual_norms"])
+    in_rows = np.bincount(s["obs_c"][rows], minlength=s["n_cl"]) > 0
     check(
         np.array_equal(np.asarray(out["observation_in_adjustment"]), rows)
         and out["focal"] == ref["focal"]
@@ -774,10 +780,11 @@ def run_release_suite():
             ).as_rotvec(),
         )
         and np.array_equal(out["translations"], ref["translations"])
-        and np.array_equal(out["points"], ref["points"], equal_nan=True)
+        and np.array_equal(out["points"][in_rows], ref["points"][in_rows])
+        and bool(np.all(np.isnan(out["points"][~in_rows])))
         and np.array_equal(res_step[rows], res_ref)
         and bool(np.all(np.isposinf(res_step[~rows]))),
-        "the adjustment step returns the kernel's solve of the rows it selects",
+        "the adjustment step returns the passes' solve of the rows it selects",
         f"{int(rows.sum())}/{n_obs} rows, f {out['focal']:.2f} px",
     )
     check(

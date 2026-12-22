@@ -1,12 +1,12 @@
 # Copyright The SfM Tool Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Point estimation at a fixed geometry, and the settled schedule."""
+"""Point estimation at a fixed geometry."""
 
 import numpy as np
 import pytest
 
-from seed_relax.structure import estimate_points, later_schedule
+from seed_relax.structure import estimate_points
 
 FOCAL = 500.0
 
@@ -125,12 +125,3 @@ def test_the_state_the_poses_were_given_in_is_left_alone(cam):
     assert census["n_finite"] == 2
     assert not at_inf.any()
     assert pts.shape == (2, 3)
-
-
-def test_the_later_schedule_keeps_only_the_stages_the_state_still_needs():
-    full = [(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)]
-    assert later_schedule(np.full(100, 30.0), schedule=full) == full[1:]
-    assert later_schedule(np.full(100, 8.0), schedule=full) == [(4.0, 1.0)]
-    assert later_schedule(np.full(100, 1.0), schedule=full) == [(4.0, 1.0)]
-    assert later_schedule(np.full(100, 0.1), schedule=full) == [(4.0, 1.0)]
-    assert later_schedule(np.full(100, np.inf), schedule=full) is None

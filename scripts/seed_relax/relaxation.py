@@ -111,16 +111,14 @@ def relax_oriented(m, rounds=ROUNDS, apply_bit=True, min_shared=None):
     out["orientation"] = "-" if flip else "+"
     out["bit"] = bit
 
-    rounds_out, states, last_resid = [], [], None
+    rounds_out, states = [], []
     for r in range(int(rounds)):
         pts, tri = structure.triangulate_placed(m, per_frame, placed, tol)
         added = structure.grow_more(m, per_frame, placed, pts)
         if added:
             pts, tri = structure.triangulate_placed(m, per_frame, placed, tol)
         inp = structure.build_ba_inputs(m, placed, pts)
-        ba = structure.stage_adjust(
-            m, inp, None if r == 0 else structure.later_schedule(last_resid)
-        )
+        ba = structure.stage_adjust(m, inp)
         quats = np.asarray(ba["quaternions_wxyz"])
         trans = np.asarray(ba["translations"])
         rot = quat.rots_from_wxyz(quats)
