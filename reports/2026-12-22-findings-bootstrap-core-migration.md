@@ -1,0 +1,23 @@
+# Findings: bootstrap-core-migration
+
+Findings made on branch `bootstrap-core-migration` while moving the seed
+scripts from the bundle adjustment schedule onto the adjustment in passes
+and the plain solve.
+
+## Spec
+
+**Neither the passes nor the plain solve replaces the schedule on a seed stage whose start holds gross mismatches, and a two-fisheye rig capture passes fewer seed candidates**
+- Location: `scripts/exp_fast_seed.py` (`rotation_core_rays`, `widen`, `adjust_point_subset`); `scripts/seed_camera.py` (`PLAIN_SOLVE`); `specs/core/geometry/bundle-adjustment.md` § "The passes".
+- Problem: the removed schedule ran two or three solves with a trim bound in pixels (50, 12, 4 or 30, 8) and a loss scale of 1 to 5 px. The plain solve the bindings offer has a loss scale of 40 times the noise level of the start and no trim, so it is close to least squares. On the rotation core of a two-fisheye rig capture (about 3400 rows, start noise level 18.8 px, residual 99th percentile about 240 px) it ends at its iteration budget with 4% of rows under 2 px, where the schedule gave 61%; 60 and 200 iterations give 5% and 7%. The passes there give 53%, so the rotation core runs in passes. The plain solves of the widen on the same capture also end at their budget, with a residual median near 5 px and 15% to 20% of rows under 2 px, and the widen in passes was no better (2 of 18 scored candidates within the pass bars against 4 of 17). Running every adjustment in passes was worse on a 256-image pinhole capture: 18 of 49 scored candidates within the bars against 26 with the mix on this branch and 30 with the schedule, its pick outside them (focal off by 10.5%), and the run took 774 s against 276 s. With the mix on this branch the rig capture has 4 of 17 scored candidates within the bars, where the schedule had 7 of 19 (relaxed members 2 of 5 against 4 of 5), and its pick is 2.8 degrees and 6.9% in focal off, where the schedule's was 1.1 degrees and 0.1%. Neither pick is within the bars.
+- Proposed fix: decide what an early seed stage with gross mismatches should ask the bindings for. Candidates to measure: a loss scale for the plain solve given in noise levels below 40 (a trial at 8 did not help the rig capture's widen), a guard without the mismatch and class steps, or a consensus start for the rotation core. Each is a setting the passes already take; the seed scripts set none of them here, since choosing a value is a measured change of its own.
+- Effort: medium (a measured change on the seed captures).
+- Risk: medium; the seed's gates read the inlier fractions these adjustments produce.
+
+## Hygiene
+
+**Two files of `scripts/seed_relax` are not in ruff's format, and the format and lint tasks do not cover `scripts/`**
+- Location: `scripts/seed_relax/derive_constants.py`, `scripts/seed_relax/reconcile.py`; `pixi.toml` (the `fmt` and `check` tasks, which name `src tests`).
+- Problem: `ruff format` rewrites both files, so a change that formats the package it touches picks up unrelated edits. The `fmt` and `check` tasks pass over `scripts/`, so nothing reports it.
+- Proposed fix: format the two files, and decide whether the tasks should cover `scripts/`.
+- Effort: small.
+- Risk: none.
