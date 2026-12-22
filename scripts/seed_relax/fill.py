@@ -24,15 +24,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import lens, rings, structure
+from . import rings, structure
 from .fleet_constants import RING_RATIO_P1
 from .structure import estimate_points
 
-#: The reprojection bound a re-estimated ring cluster has to clear, in pixels:
-#: the FINAL stage of the adjustment's own settled schedule, which is the bound
-#: the adjustment itself would trim the observation at.  Nothing is chosen
-#: here: a point the adjustment would throw away is not admitted.
-RING_REPROJ_BAR = float(lens.SETTLED_SCHEDULE[-1][0])
+#: The reprojection bound a re-estimated ring cluster has to clear, in pixels.
+#: The adjustment between the bands is one plain solve that sets nothing aside,
+#: so a point that reprojects worse than this is kept out before it joins.
+RING_REPROJ_BAR = 4.0
 
 
 def _ev():
@@ -167,11 +166,14 @@ def ring_rows(mx, frames, want, state=None):
     return mx.obs_uv[rows], slot_i, slot_c, rows
 
 
-def adjust_held(mx, cam, state, schedule=None, max_iters=30):
+def adjust_held(mx, cam, state, max_iters=30):
     """One adjustment over the state, poses and points only.
 
     The lens is HELD, both the focal and the spline closed, so the ring that
-    just joined is absorbed by the geometry and not by the camera."""
+    just joined is absorbed by the geometry and not by the camera.  It is one
+    plain solve over every row with nothing set aside: the lens has not been
+    read on this evidence yet, so the rows that fit worst under it are not
+    mismatches to remove."""
     from .timing import bundle_adjust
 
     frames = [int(f) for f in state["frames"]]
@@ -190,7 +192,7 @@ def adjust_held(mx, cam, state, schedule=None, max_iters=30):
         np.array([fslot[int(i)] for i in mx.obs_i[rows]], np.uint32),
         np.array([cslot[int(c)] for c in mx.obs_c[rows]], np.uint32),
         point_at_infinity=np.ascontiguousarray(np.asarray(state["at_inf"], bool)),
-        schedule=list(lens.SETTLED_SCHEDULE if schedule is None else schedule),
+        plain=True,
         max_iters=int(max_iters),
     )
     resid = np.asarray(out["residual_norms"])

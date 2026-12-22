@@ -18,7 +18,7 @@ The battery is:
 * **Non-member resection** -- the capture's best-connected held-out images are
   resected against the member's stored structure, and the result is checked
   against a two-view essential estimate that never touched that structure.
-* **Settling probe** -- a short staged bundle adjustment with the intrinsics
+* **Settling probe** -- a short plain bundle adjustment solve with the intrinsics
   frozen, read gauge-free: how far the member moves when it is allowed to
   settle, and whether its residual grows.
 * **Focal-vote consistency** -- the released equivalent focal against the
@@ -101,10 +101,6 @@ TRI_ANGLE_BAR_DEG = 1.0
 #: A wide track's extremes carry the answer, so the sample is even, not a head.
 TRI_ANGLE_MAX_CENTRES = 16
 
-#: The settling probe: the kernel's own staged schedule, opening permissive.
-#: A single late-stage round would trim the re-triangulated points before the
-#: solve ever reached them, which measures the trim and not the settling.
-SETTLE_SCHEDULE = [(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)]
 #: Short: a settling probe asks where the member goes, not where it ends.
 SETTLE_MAX_ITERS = 20
 #: A refit whose median residual grows past this multiple has diverged.
@@ -1313,13 +1309,14 @@ def _resect_one(m, g, rows, mem_seen, scale):
 
 
 def settling_channels(m):
-    """A SHORT staged bundle adjustment of the whole member, intrinsics frozen.
+    """A SHORT bundle adjustment of the whole member, intrinsics frozen.
 
     The question is where the member goes when it is allowed to settle, read
     gauge-free as the between-frame pose change, plus whether its residual
-    grows.  The schedule opens permissive on purpose: a single late-stage round
-    would trim the freshly re-triangulated points before the solve reached
-    them, and that measures the trim gate, not the member.
+    grows.  It is one plain solve over every observation, with nothing set
+    aside: a member under evaluation may be misplaced, and an adjustment that
+    set aside the observations that do not fit, or resected the images few of
+    whose observations fit, would measure those decisions and not the member.
 
     A diverging refit is read from the WORST aggregates -- a member whose
     residual grew has no median worth quoting."""
@@ -1348,10 +1345,9 @@ def settling_channels(m):
             np.ascontiguousarray(m.obs_uv[rows], dtype=np.float64),
             np.ascontiguousarray(m.obs_i[rows], dtype=np.uint32),
             np.ascontiguousarray(m.obs_c[rows], dtype=np.uint32),
+            plain=True,
             opt_f=False,
-            schedule=SETTLE_SCHEDULE,
             max_iters=SETTLE_MAX_ITERS,
-            min_track=2,
             min_obs=12,
         )
     except Exception as exc:  # noqa: BLE001 — evaluation never kills the run
@@ -1369,7 +1365,6 @@ def settling_channels(m):
     out["n_obs"] = int(len(rows))
     out["n_points_before"] = int(m.finite.sum())
     out["n_points_after"] = int(np.isfinite(pts1).all(axis=1).sum())
-    out["schedule"] = [list(s) for s in SETTLE_SCHEDULE]
     if out["residual_med_before"] and out["residual_med_after"]:
         out["residual_ratio"] = out["residual_med_after"] / out["residual_med_before"]
         # A DIVERGING REFIT.  Read from the worst aggregates, never the median:

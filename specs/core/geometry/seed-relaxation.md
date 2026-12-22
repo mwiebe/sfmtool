@@ -184,10 +184,12 @@ directions and contribute rotation only.
 
 A second round repeats the graduation and the adjustment, because a point the
 first round could not place may clear the bar once the centres have moved.
-Restarting a converged adjustment at the loosest stage would re-admit
-everything the first round trimmed, so the second round runs only the stages
-whose trim bound is at or below the residual the state actually carries -- its
-own 99th percentile -- and never fewer than the final stage.
+Each round's adjustment is one plain solve over every observation, with
+nothing set aside and no frame resected
+([bundle-adjustment.md § The passes](bundle-adjustment.md#the-passes), one
+pass with every decision step off): the centres come from pairwise directions
+on a rotation-only start and may be misplaced, and the observations that fit
+worst are the ones that show where.
 
 The round KEPT is the one whose own admission it reprojects through best. A
 later round adds frames and points, but it can also chase a re-estimation the
@@ -239,8 +241,9 @@ stable function of the file.
 
 Per band, in order from coarsest to finest: the band's clusters are estimated
 at the current poses and lens, admitted finite under the same three rules the
-graduation uses plus the adjustment's own final trim bound (a point the
-adjustment would throw away is not admitted), and then one adjustment runs over
+graduation uses plus a reprojection bound of 4 px (the adjustment that follows
+sets nothing aside, so a point that reprojects worse is kept out before it
+joins), and then one adjustment, a plain solve as in the rounds above, runs over
 the extended state with the LENS HELD. Holding the lens is the point of running
 it between the bands: the band that just joined is absorbed by the geometry and
 not by the camera, the next band is resected against refined structure, and the
@@ -416,9 +419,10 @@ finite residual is a refusal: the previous camera and state stand.
 
 ## Re-estimate every point
 
-An adjustment trims observations, and a point whose observations were all
-trimmed stops moving while the poses and the lens go on; a point that graduated
-on rays that do not cross carries a depth nobody measured. Both are re-read in
+The two adjustments that release the lens, on the bearings and on the relaxed
+state, run in passes, which set observations and points aside, and a point set
+aside is not solved with the poses and the lens it is written beside; a point
+that graduated on rays that do not cross carries a depth nobody measured. Both are re-read in
 one pass at the final poses and the final lens, before anything is written.
 
 Every point is re-estimated by least-squares midpoint over its own observing

@@ -6,7 +6,7 @@
 Provenance: the study's `lens/lenslib.py` (`family_of` / `d_of_theta` /
 `promote` / `base_focal` / `spline_domain` 97-151, `observed_field` 156-194,
 `sample_thetas` / `radial_map` / `equivalent_focal` 199-255, `swap_camera` /
-`rot_lens_inputs` / schedules / `rot_lens_ba` / `apply_rotations` 299-467,
+`rot_lens_inputs` / `rot_lens_ba` / `apply_rotations` 299-467,
 `final_release` 473-546) and `v2/densify/densifylib.py` (`refit_knots`
 405-436, `release_at_knots` 439-464).  The gate is `v2/v2lib.gate_decision`
 (171-188) with its isolation-arm override dropped.  The study's reference
@@ -83,25 +83,6 @@ N_SAMPLES = 257
 #: averaging costs nothing and reads an anisotropic lens as its mean radial
 #: map rather than as whichever axis a sample happened to lie on.
 MAP_AZIMUTHS = np.array([0.0, 0.25, 0.5, 0.75]) * np.pi
-
-
-def _ev():
-    """The evaluation battery's constants, imported on use."""
-    import seed_candidate_eval as EV
-
-    return EV
-
-
-def full_schedule():
-    """The adjustment's own shipped schedule, opening permissive.
-
-    A rotation-only state's whole-admission reprojection reaches tens of
-    pixels, so the loosest stage is where the lens read on bearings starts."""
-    return list(_ev().SETTLE_SCHEDULE)
-
-
-#: A state that has already settled starts at the schedule's later stages.
-SETTLED_SCHEDULE = [(12.0, 2.0), (4.0, 1.0)]
 
 
 def family_of(model):
@@ -339,7 +320,6 @@ def rot_lens_ba(
     knots=SEED_KNOTS,
     rowset="admission",
     opt_bspline=True,
-    schedule=None,
     max_iters=60,
 ):
     """The lens read off the bearings alone.
@@ -349,6 +329,12 @@ def rot_lens_ba(
     focal, with the spline beside it where a radial profile is wanted: under
     the centre-anchored gauge the spline cannot express a central-scale
     correction, so the two have to move together.
+
+    The adjustment runs in passes.  A row of a near point cannot fit a
+    direction from frozen centres, and the passes set such rows aside at the
+    noise level they measure, which starts loose on a rotation-only state whose
+    reprojection reaches tens of pixels; a lens solved over them would bend to
+    fit their parallax.
 
     Returns ``(record, camera, (frames, quaternions))``.  A solve that raises,
     or that comes back with no finite residual, is a REFUSAL: the previous
@@ -385,7 +371,7 @@ def rot_lens_ba(
             point_at_infinity=inp["at_inf"],
             opt_f=True,
             opt_bspline=bool(opt_bspline),
-            schedule=list(full_schedule() if schedule is None else schedule),
+            plain=False,
             max_iters=int(max_iters),
         )
     except Exception as exc:  # noqa: BLE001 -- a lens rung never kills the run
@@ -418,12 +404,16 @@ def rot_lens_ba(
     return rec, cam, (inp["frames"], np.asarray(out["quaternions_wxyz"]))
 
 
-def final_release(m, state, knots=SEED_KNOTS, schedule=None, max_iters=30):
+def final_release(m, state, knots=SEED_KNOTS, max_iters=30):
     """One adjustment on a RELAXED state with the focal and the spline open.
 
     The lens read off finite structure and bearings together, after the centres
     exist.  The state's own camera is promoted where it is not already a spline
-    model; where it is, its coefficients are the start."""
+    model; where it is, its coefficients are the start.
+
+    The adjustment runs in passes: the state is relaxed and near its answer,
+    and the passes set aside the mismatched rows a released lens would
+    otherwise bend to fit."""
     from .timing import bundle_adjust
 
     frames = [int(f) for f in state["frames"]]
@@ -460,7 +450,7 @@ def final_release(m, state, knots=SEED_KNOTS, schedule=None, max_iters=30):
             point_at_infinity=np.ascontiguousarray(np.asarray(state["at_inf"], bool)),
             opt_f=True,
             opt_bspline=True,
-            schedule=list(SETTLED_SCHEDULE if schedule is None else schedule),
+            plain=False,
             max_iters=int(max_iters),
         )
     except Exception as exc:  # noqa: BLE001

@@ -243,12 +243,17 @@ which finished group stands for an attempt.
 The focal scan reads the posed geometry's inlier fraction at a series of
 fixed focals, and its results set the commit bar's scan spread, the focal
 the release starts from, and the `flat_scan` and `edge_scan` flags. An
-inlier fraction here, as for a probe and a release round, is the one the
-adjustment step returns
+inlier fraction here, as for a probe and a release round, is counted from
+what the adjustment step returns
 ([point-subset-adjustment.md](point-subset-adjustment.md#the-adjustment-step)):
-the adjusted observations with a residual under 2 px, over the observations
+the adjusted observations whose residual norm is under 2 px, over the step's
+inlier denominator, the observations
 of the posed images that the adjustment's selection keeps when every cluster
 counts as triangulated and a cluster seen in one posed image is kept too. The
+step's own inlier count is within five noise levels of each adjusted state,
+a bound that widens with the misfit, so the seed counts under one bound in
+pixels, which compares between candidates, focals and stages. An observation
+of a point the adjustment set aside has no residual and is not an inlier. The
 seed's selection is at most 3000 clusters (`SFMTOOL_MAX_CL`) and 250
 observations per image (`SFMTOOL_OBS_PER_IMG`), in admission-rank order. The posed set does not change during a scan or a
 release, so every focal is scored over the same denominator.
@@ -263,6 +268,27 @@ images, and the adjustment runs with the camera held. The focals that share
 a budget (the window, the refit band) are evaluated in one call, in
 parallel, and a focal's reading is the same whichever focals are evaluated
 with it.
+
+**Which adjustments run in passes.** The adjustment step runs in passes,
+which between solves set aside the observations and points that do not fit
+at the noise level they measure and resect the images few of whose
+observations fit
+([bundle-adjustment.md § The passes](bundle-adjustment.md#the-passes)). The
+readings of a focal scan, the release rounds and the spline rung run in
+passes: each scores or releases a camera on a state that is near its answer,
+and mismatched observations left in the solve would lower every focal's score
+alike and bend a released lens. The rotation core's settling adjustment also
+runs in passes: its start has translations resected against a first
+triangulation and rows that are off by tens to hundreds of pixels, and one
+solve over all of them ends at its iteration budget far from a fit. Every
+other adjustment before the scan is one plain solve over every selected
+observation, with nothing set aside and no image resected (the passes with
+one pass and every decision step off): a window seed from a factorization or
+a ray pair, the adjustment after every third image of the growth loop, the
+adjustment after each rung of the widen, and the adjustment of a grown probe.
+There the cameras may still be misplaced, and the observations the passes
+would set aside are the ones that show it; a rung of the widen is added so
+that its observations disagree with the structure and correct it.
 
 **Lattice.** The scan's focals are rungs of one lattice per capture,
 `max(w, h) * 1.15^k` px for integer `k`, kept inside the scan band (the

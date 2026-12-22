@@ -58,7 +58,6 @@ CHECK_MIN_INLIER = 0.5
 CHECK_MAX_ROT_DEG = 2.5
 CHECK_MAX_CEN_FRAC = 0.05
 INLIER_PX = 2.0
-ADJUST_SCHEDULE = [(50.0, 5.0), (12.0, 2.0), (4.0, 1.0)]
 #: The band a focal released in the joint adjustment must stay inside, as
 #: factors of the focal it started from.
 FOCAL_BAND = (0.5, 2.0)
@@ -292,6 +291,13 @@ def adjust(cam, pts, obs, C, R, opt_f=False):
     adjustment step, every observation given; the camera is held unless
     ``opt_f`` releases its focal.
 
+    The step adjusts in passes, which set aside the observations and points
+    that do not fit before the members are checked on their shares of inliers:
+    the merged members have each passed their gates, so the set is near its
+    answer, and a mismatch left in the solve would pull a sound member's
+    images.  A point the passes set aside comes back unplaced, with infinite
+    residual norms, so its observations count against the image they are in.
+
     Returns ``(C, R, points, residual norms per observation, camera)``."""
     from sfmtool.geometry import bundle_adjust_point_subset
 
@@ -309,11 +315,8 @@ def adjust(cam, pts, obs, C, R, opt_f=False):
         images=np.ones(len(C), bool),
         opt_f=opt_f,
         free_points_cross=False,
-        schedule=ADJUST_SCHEDULE,
         max_iters=60,
-        min_track=2,
         min_obs=12,
-        inlier_px=INLIER_PX,
     )
     q = np.asarray(out["quaternions_wxyz"])
     Ra = Rotation.from_quat(q[:, [1, 2, 3, 0]]).as_matrix()

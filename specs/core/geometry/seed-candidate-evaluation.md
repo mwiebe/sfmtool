@@ -91,10 +91,11 @@ resectable non-member images. Zero resectable images is itself a reading.
 
 ### Settling probe
 
-A short bundle adjustment of the whole member: staged iteration schedule,
-intrinsics frozen, poses and points free. (A single late-stage round
-trims re-triangulated points before the solve reaches them; the schedule
-must open with permissive rounds.) Outputs: gauge-free per-pair
+A short bundle adjustment of the whole member: one plain solve over every
+observation, intrinsics frozen, poses and points free. (Nothing is set aside
+and no image is resected: a member under evaluation may be misplaced, and an
+adjustment that made those decisions would measure them and not the member.)
+Outputs: gauge-free per-pair
 relative-rotation and translation-direction deltas between the pre- and
 post-refit poses, aggregated at median, p90, and worst; and the residual
 medians before and after. A residual that grows marks a diverging refit;

@@ -19,8 +19,7 @@ Module map (each module carries its own provenance comment):
 * :mod:`averaging` -- camera centres from pairwise directions.
 * :mod:`orientation` -- the global orientation bit by parallax-weighted
   cheirality.
-* :mod:`structure` -- point estimation, the adjustment's arrays and its
-  settled schedule.
+* :mod:`structure` -- point estimation and the adjustment's arrays.
 * :mod:`relaxation` -- graph to oriented, adjusted state.
 * :mod:`lens` -- the lens released on bearings and on the relaxed state.
 * :mod:`rings` -- the radius bands the fill-in admits clusters in.
