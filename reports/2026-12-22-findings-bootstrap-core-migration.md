@@ -13,6 +13,13 @@ and the plain solve.
 - Effort: medium (a measured change on the seed captures).
 - Risk: medium; the seed's gates read the inlier fractions these adjustments produce.
 
+**The spline rung scores its two arms without the points either arm's passes set aside**
+- Location: `scripts/exp_fast_seed.py` (`spline_release`, `spline_scores`).
+- Problem: under the schedule every adjusted row kept a residual norm, so the rung's medians and valid counts were over every adjusted row. The passes return a set-aside point unplaced with infinite residual norms, and the rung now leaves the rows of the points either arm set aside out of both arms' scores. A spline arm that fits part of the field worse can have those points set aside by the track test, and their rows then count in neither its median, its peripheral median nor its valid count, so the "no gain" and "lost valid observations" refusals do not read them. The rung does not report how many points each arm set aside.
+- Proposed fix: measure, on the seed captures, how many points each arm sets aside, and decide whether a spline arm that sets aside more points than the control is refused or scored with those rows counted against it.
+- Effort: small to measure, medium if the refusal changes.
+- Risk: medium; the rung decides whether a hypothesis ships a lens.
+
 ## Hygiene
 
 **Two files of `scripts/seed_relax` are not in ruff's format, and the format and lint tasks do not cover `scripts/`**
