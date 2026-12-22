@@ -392,5 +392,60 @@ The stuck class changes no figure. With decisions on in the release, a round's f
 - `KerryPark480`: no pick is within the centre bar under any of the three, and 2 candidates pass with solves only against 4 with decisions on and 7 with the schedule. Its seed starts from the rotation core, whose settling adjustment still runs in passes.
 - `20250712_204251146`: the pick is 9.0% short with solves only.
 - The spline rung and the pool's release still run in passes with decisions on.
-- Each solve's guard and loss scale are still read in the noise level of the adjustment's own state, so a focal that fits more tightly leaves more observations out of a solve. What that does to a scan's ranking is not measured.
+- Each solve's guard and loss scale are still read in the noise level of the adjustment's own state. The guard is measured in the [next section](#the-guard-the-whole-fleet-and-the-flat-scan-bar-2026-12-22).
 
+## The guard, the whole fleet and the flat-scan bar (2026-12-22)
+
+**Questions.** With the scan and release run as the passes' solves with no decision between them ([the section above](#scan-and-release-over-every-observation-2026-12-22)): should each solve's guard be off as well; what does the whole fleet show; and does the flat-scan bar of 5 points still mean what it did?
+
+**The guard.** The replay of the section above, with the guard on (as the scripts run), with the guard off (`guard_sigmas` infinite, the loss scales as they are), and as one plain solve (one pass, no guard). Focal error of the state the release keeps, %.
+
+| capture | first candidate, guard on / guard off / plain solve | median of the absolute error over 8 scans, guard on / guard off / plain solve |
+|---|---|---|
+| `20240915_071403318` | −2.3 / −2.4 / −2.7 | 2.3 / 3.7 / 6.6 |
+| `MossyRailing` | −4.5 / −4.5 / −4.4 | 6.2 / 6.5 / 6.5 |
+| `MurdoSmallAntiqueCat` (7 scans) | −4.1 / −3.5 / −5.7 | 5.6 / 4.5 / 5.7 |
+| `20240618_001255975~2` | −1.8 / −1.8 / −14.6 | 17.0 / 20.2 / 20.2 |
+| `20240906_081206935` | +1.9 / +1.3 / −14.8 | 1.9 / 3.6 / 14.4 |
+
+The guard on is closer on four of the five. With it off some readings do not converge within their 25 iterations and count a small share of what their neighbours do: the first scan of `20240915_071403318` reads 39.9, 72.8, 73.4, 22.3 and 55.7% over its five rungs with the guard off and 55.5, 72.5, 73.4, 66.0 and 59.1% with it on, and its third scan reads 5.1% at the top rung against 56.4%. Such a reading raises the scan's spread (51 and 79 points against 18 and 28) without the geometry observing the focal any better. The exception, `MurdoSmallAntiqueCat`, is one scan of a 10-image window that counts 9 to 13% of its observations at every rung: with the guard on its release keeps a rung 39.6% long, with it off a state 1.0% long. The scripts keep the guard on.
+
+**The whole fleet.** 43 captures, 39 of them with a reference, run with the schedule, with decisions on and with solves only (guard on).
+
+| | schedule | decisions on | solves only |
+|---|---|---|---|
+| picks passing, 31 captures with an unapproved reference | 14 | 14 | 19 |
+| of those, picks more than 5% short / long in focal | 4 / 3 | 11 / 0 | 5 / 0 |
+| picks passing, 8 captures with an approved reference | 5 | 5 | 5 |
+| candidates passing, all 39 | 528 | 554 | 572 |
+| seed time, all 43, minutes | 187 | 104 | 94 |
+
+Three picks are worse with solves only than under both of the others.
+
+- `20250907_000422554` (pick passed at +0.1% and −0.8%; now 1.80° and −16.4%). The first candidate's refits read 83.4% at the 627.7 px rung and 83.0% at 721.8 px, within the half-point tie, and the vote, 643.2 px against a reference near 750 px, takes the lower rung. The release walks from it to 746 px in one round, which is more than 15% from the winner, so the rung is kept. With the schedule and with decisions on the 721.8 px rung led by more than the tie (85.0 against 71.4%, and 84.1 against 83.2%). A basin that spans every tied rung would keep this walk, and was replayed on the 39 recorded scans: it changes one of them, the first candidate of `20240618_001255975~2`, whose three tied rungs let the release walk from 6716 px (−1.8%) to 7878 px (+15.2%) with a rising fraction, the upward escape the basin is there to stop. The scripts keep the basin of the winner.
+- `OmniTemple1` (approved; pick's median centre error 2.2% and 3.6%; now 5.8% against the 5% bar). The pick is the same 10-image window as with decisions on, and the two runs are identical through the widen, where the window is at 1.99°, 6.5% in centre and −10.5% in focal. After the scan and release it is at 1.33°, 4.2% and −5.1% with decisions on and at 0.82°, 5.3% and −0.5% with solves only; after the spline rung at 0.91°, 3.6% and −2.1% against 0.82°, 5.8% and +0.9%. Its largest centre error is 13.0% against 9.7%. Rotation and focal are closer with solves only and the median centre is on the other side of the bar. One adjustment in passes at the kept focal after the release leaves it at 5.5%.
+- `DnDTabletop` (approved; pick passed with decisions on): the flat-scan bar, below.
+
+**The flat-scan bar.** A candidate whose coarse scan spreads under 5 points between its best and worst rung is `flat_scan` and does not qualify. The spread of the committed finite candidates that could be scored, by run:
+
+| | candidates | spread, points, at the 10th / 25th / 50th / 75th / 90th percentile |
+|---|---|---|
+| schedule | 287 | 2.7 / 11.4 / 24.8 / 36.1 / 48.6 |
+| decisions on | 285 | 2.8 / 7.7 / 17.1 / 29.8 / 39.0 |
+| solves only | 285 | 3.3 / 10.4 / 23.5 / 37.5 / 46.5 |
+
+With solves only the spread is on the schedule's scale again, the scale the bar was set on; decisions on compressed it, because each focal set aside what disagreed with it. `DnDTabletop`'s first candidate spreads 2.7 points with solves only, was `flat_scan` with the schedule too, and spread 6.3 points with decisions on.
+
+The bar does not separate candidates by quality in any run. With solves only, 15 of the 38 candidates under 5 points pass (39%) and 143 of the 247 at or over it (58%); between 5 and 10 points 13 of 30 pass. There is no gap in the distribution near 5 points.
+
+The counting noise of a spread is far under the bar. Over the 39 recorded scans, replayed with solves only, the rows that are inliers at the best rung and not at the worst (b) and the reverse (c) give the spread a standard deviation of √(b + c) rows: a median of 0.8 points and at most 1.5, on 750 to 3350 rows. Of the 7 scans that spread under 5 points, 6 are more than 3 of those deviations from zero. A test of the spread against its own counting noise would therefore flag only a scan with no spread at all (0.1 points on one of the 39), and is close to having no flat-scan test.
+
+What other bars would do to the pick, with qualification recomputed from the saved candidates and nothing else changed (the exploration's own use of the spread is not simulated):
+
+| bar, points | schedule: picks passing, approved / unapproved | decisions on | solves only |
+|---|---|---|---|
+| 5 | 5 of 8 / 14 of 31 | 5 of 8 / 14 of 31 | 5 of 8 / 19 of 31 |
+| 3 or 4 | 6 of 8 / 14 of 31 | 5 of 8 / 14 of 31 | 5 of 8 / 19 of 31 |
+| 0 to 2 | 6 of 8 / 14 of 31 | 5 of 8 / 14 of 31 | 6 of 8 / 19 of 31 |
+
+The pick changes on two captures with solves only (`DnDTabletop` from fail at +12.4% to pass at −2.6%, and `20240906_081206935` from pass at +0.1% to pass at +3.4%), on two with decisions on and on three with the schedule; no pick that passes at 5 points fails at a lower bar. Two captures are too few to set a bar on, and a lower bar or none is a choice about what `flat_scan` is for, so the bar stays at 5 points.

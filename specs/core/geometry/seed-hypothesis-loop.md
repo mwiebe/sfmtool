@@ -293,6 +293,11 @@ reads the adjustment's own noise level: each solve's guard leaves out of that
 solve an observation 20 noise levels or more from where the solve starts,
 and the loss scale is in noise levels too. An observation the guard leaves
 out is tested again by the next solve's guard and is counted like any other.
+The guard stays on: with it off, a reading whose solve does not converge
+within its iterations counts a small share of the observations a converged
+one does, and the replayed scans end further from the reference focal on four
+of five captures
+([measurements](seed-hypothesis-loop-measurements.md#the-guard-the-whole-fleet-and-the-flat-scan-bar-2026-12-22)).
 The decisions read
 their bounds in the noise level of the state they judge. An adjustment whose
 consensus fits more tightly measures a lower noise level, sets aside more of
