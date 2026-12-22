@@ -352,7 +352,7 @@ Qualified candidates in the base set go from 6 post-A to 8 post-B, and the base 
 
 **Question.** With the focal scan's readings and the release rounds run as the adjustment in passes at its defaults, the first qualified candidate's focal was short of the reference by more than 5% on 11 of 31 captures with an unapproved reference, against 4 with the pixel trim schedule the passes replaced, and long by more than 5% on none, against 3. Which part of the passes moves it, and does a scan fitted to and counted over every observation remove it?
 
-**Method.** The seed ran on five captures with every call of the scan and of the release recorded (arguments and results). Each capture's first eight coarse scans, each a seed window of 13 or 14 posed images and about 2500 to 3400 observations, were then replayed offline from the recorded poses through the extension, the refit, the winner and the three release rounds, under settings of the passes. The focal error is against the focal of the capture's reference reconstruction. *Decisions on* is the passes at their defaults. *Solves only* is the passes with the stuck class, the mismatch test, the track test and the consensus start off, so each pass measures the noise level and solves at the passes' loss scale and guard, and nothing is set aside between solves. The other rows turn one decision back on.
+**Method.** The seed ran on five captures with every call of the scan and of the release recorded (arguments and results). Each capture's first eight coarse scans, each a seed window of 13 or 14 posed images and about 2500 to 3400 observations, were then replayed offline from the recorded poses through the extension, the refit, the winner and the three release rounds, under settings of the passes. The focal error is against the focal of the capture's reference reconstruction. *Decisions on* is the passes at their defaults. *Solves only* is the passes with the stuck class, the mismatch test, the track test and the consensus start off, so each pass measures the noise level and solves at the passes' loss scale and guard, and nothing is set aside between solves; the guard, 20 noise levels of the adjustment's own state, still leaves an observation out of one solve. The replays did not run the passes without the guard. The other rows turn one decision back on.
 
 **What the decisions do to a reading.** On the first candidate of `20240618_001255975~2`, whose reference focal is near the 6716 px rung, the five rungs from 4416 to 7724 px end with decisions on at noise levels of 0.317, 0.260, 0.252, 0.202 and 0.195 px, with 1346, 982, 1016, 1265 and 1243 of 2781 adjusted observations set aside as mismatches or with their point, and inlier fractions of 53.8, 59.5, 59.3, 55.9 and 56.9%. The rungs that fit their consensus most tightly set aside the most and count the fewest. Of the observations set aside as mismatches, 8 to 22 per rung are within 2 px at the adjusted state: once set aside they no longer hold the poses, so counting them again at the final state does not restore the ranking (57.1, 63.3, 63.5, 61.3, 61.4% with the set-aside points triangulated again). Solves only gives 55.5, 72.5, 73.4, 66.0, 59.1% on the first scan of `20240915_071403318`, whose reference is between the second and third rungs, where decisions on gives 45.6, 35.6, 35.2, 29.0, 23.4%.
 
@@ -379,12 +379,12 @@ The stuck class changes no figure. With decisions on in the release, a round's f
 | `20250712_204251146` | 20 / 15 / 15 of 44 or 45 | fail, 4.05°, +8.4% | fail, −14.6% | fail, −9.0% |
 | `MurdoSmallAntiqueCat` (approved) | 6 / 9 / 12 of 44 or 45 | pass, −1.0% | fail, −6.2% | pass, −3.3% |
 | `SeoulBull` (approved) | 3 / 2 / 3 of 7 | pass, +4.5% | pass, +2.5% | pass, +2.3% |
-| `KerryPark480` (approved) | 7 / 4 / 2 of 17 or 19 | fail, centre 12.7%, −0.1% | fail, 2.83°, centre 16.4%, −6.9% | fail, centre 19.4%, +0.2% |
+| `KerryPark480` (approved) | 7 / 4 / 2 of 17 or 19 | fail, 1.09°, centre 12.7%, −0.1% | fail, 2.83°, centre 16.4%, −6.9% | fail, centre 19.4%, +0.2% |
 | `fleetws` (approved) | 12 / 11 / 12 of 16 or 17 | pass, +3.7% | fail, 1.04°, +1.6% | pass, +1.2% |
 | `DnDTabletop` (approved) | 8 / 12 / 11 of 46 or 47 | fail, +8.2% | pass, +1.5% | fail, +12.4% |
 | `OmniHilltop` (approved) | 23 / 23 / 24 of 40 or 41 | fail, 1.56° | pass, +1.4% | pass, +1.1% |
 
-**What changed.** The pick passes on 9 of the 11 with solves only, on 3 with decisions on and on 6 with the schedule.
+**What changed.** The pick passes on 8 of the 11 with solves only, on 3 with decisions on and on 6 with the schedule.
 
 **Remaining edges.**
 
@@ -392,4 +392,5 @@ The stuck class changes no figure. With decisions on in the release, a round's f
 - `KerryPark480`: no pick is within the centre bar under any of the three, and 2 candidates pass with solves only against 4 with decisions on and 7 with the schedule. Its seed starts from the rotation core, whose settling adjustment still runs in passes.
 - `20250712_204251146`: the pick is 9.0% short with solves only.
 - The spline rung and the pool's release still run in passes with decisions on.
+- Each solve's guard and loss scale are still read in the noise level of the adjustment's own state, so a focal that fits more tightly leaves more observations out of a solve. What that does to a scan's ranking is not measured.
 
