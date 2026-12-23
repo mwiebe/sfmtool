@@ -51,6 +51,8 @@ and the plain solve.
 - Effort: medium.
 - Risk: medium.
 
+> _Status (2026-12-23): **Done** — the release follows a walk that leaves 15% of the winner and keeps it when it settled and gains over 3 standard errors of the winner's inlier fraction; `OmniTemple1`'s pick passes with it. Branch `bootstrap-core-migration`._
+
 **The pool's release and the spline rung still score or release with the decisions on**
 - Location: `scripts/exp_fast_seed.py` (`pool_near`'s free-focal adjustment, `spline_release`).
 - Problem: both release a camera in passes at their defaults. The spline rung compares two arms' medians and valid counts over the rows of the points neither arm set aside, but each arm is fitted to what its own decisions kept, which is the population problem of the scan; the finding above on the rung's set-aside points is one part of it. The pool's release is not compared with another adjustment, so only its released focal is at stake.
