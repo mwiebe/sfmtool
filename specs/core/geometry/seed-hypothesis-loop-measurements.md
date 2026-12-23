@@ -599,3 +599,13 @@ The other eleven are unchanged in their pick and their count: `DnDTabletop`, `Ke
 | `fleetws` | 2.8 | 2449 of 2985 | 6810 of 8209 | 25 → 25 |
 
 `SeoulBull` commits no pooled member. The file leaves out 1 to 18% of the points and 2 to 17% of the observations. The posed count now equals the images the file holds. On all fourteen captures the pick, its errors against the reference and the count of candidates within the pass bars are the same before and after.
+
+**Whole fleet.** All 43 captures seeded with the release rule and the pooled file's selection, compared with the fleet run before both. Three captures change, the three on which the rule keeps a walk: `OmniTemple1`'s pick passes (0.42°, centre 2.8%, focal +0.6%, from 4.72°, 7.8%, −18.3%) and it, `KerryPark480` and `20250907_000422554` each gain one candidate within the pass bars. On every other capture the pick's verdict and errors and the count of candidates within the bars are the same.
+
+| | before | after |
+|---|---|---|
+| approved references (8): pick within the pass bars | 7 | 8 |
+| approved: candidates within the bars | 110 of 385 | 112 of 385 |
+| unapproved references (31): pick within the bars | 19 | 19 |
+| unapproved: candidates within the bars | 499 of 2303 | 500 of 2303 |
+| unapproved: pick focal more than 5% short | 4 | 4 |
