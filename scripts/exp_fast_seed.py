@@ -365,8 +365,8 @@ REFIT_TIE = float(os.environ.get("SFMTOOL_REFIT_TIE", "0.005"))
 # A release that leaves the scan basin and settles is kept when its inlier
 # fraction exceeds the scan winner's, over the same rows, by more than this many
 # standard errors of the winner's fraction (sqrt(p (1 - p) / rows)).  Over the
-# fleet's replayed scans, the walks that settled further from the reference
-# gained at most 2.3 standard errors and those that settled nearer at least 3.1.
+# fleet's replayed scans, the settled walks the rule refuses gained at most 2.3
+# standard errors and those it keeps at least 3.1.
 RELEASE_LEAVE_SIGMAS = 3.0
 # Largest drop (inlier fraction, half a point) between consecutive scanned
 # rungs that still counts as a monotonic rise for the `edge_scan` flag.
