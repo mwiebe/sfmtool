@@ -69,7 +69,12 @@ PLAIN_SOLVE = {
 #: and compared with another adjustment's: the decisions read their bounds in
 #: the noise level of the state they are made on, so two states that fit
 #: differently set aside different observations, and each is then counted
-#: over its own survivors.  Passed as ``passes=`` to the adjustment step.
+#: over its own survivors.  It is also for a state with gross mismatches whose
+#: disagreeing observations must stay in the solve, the adjustment after a rung
+#: of the widen, a pool set's probe and the joint adjustment of a pooled set:
+#: the plain solve's wide loss scale lets the mismatches hold such a state
+#: where it started, and the narrowing loss scale and the guard do not.
+#: Passed as ``passes=`` to the adjustment step.
 SOLVES_WITHOUT_DECISIONS = {
     "classes": {"stuck_fraction": 0.0},
     "mismatch": {"set_aside_sigmas": float("inf")},
