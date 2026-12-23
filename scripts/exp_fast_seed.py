@@ -362,6 +362,12 @@ SCAN_BAND_RUNGS = 2
 # within it of the best refit tie, and the structure-free focal breaks that tie;
 # a release step within it of the best fraction seen is kept.
 REFIT_TIE = float(os.environ.get("SFMTOOL_REFIT_TIE", "0.005"))
+# A release that leaves the scan basin and settles is kept when its inlier
+# fraction exceeds the scan winner's, over the same rows, by more than this many
+# standard errors of the winner's fraction (sqrt(p (1 - p) / rows)).  Over the
+# fleet's replayed scans, the walks that settled further from the reference
+# gained at most 2.3 standard errors and those that settled nearer at least 3.1.
+RELEASE_LEAVE_SIGMAS = 3.0
 # Largest drop (inlier fraction, half a point) between consecutive scanned
 # rungs that still counts as a monotonic rise for the `edge_scan` flag.
 EDGE_SCAN_DROP = 0.005
@@ -7085,6 +7091,13 @@ def run_pipeline(
         inl, f_prev = inl0, f
         kept = (inl0, f, rvec, tvec, pts)
         inl_best = inl0
+        # The state kept when the walk first left the scan's basin, the
+        # standard error of the winner's inlier fraction, and whether a round
+        # moved f by under 1%: what the rule after the loop reads for a walk
+        # that leaves the basin.
+        kept_in_basin = None
+        inl_se = None
+        settled = False
         for _ in range(3):
             out = adjust_point_subset(
                 make_cam(f),
@@ -7101,30 +7114,69 @@ def run_pipeline(
             )
             f, (rvec, tvec, pts) = out["focal"], out["state"]
             inl = float(out["inlier_fraction"])
-            # The release has to stay in the scan's basin, in BOTH directions.
-            # Upward it is the affine collapse: on narrow or shallow geometry
-            # f -> inf keeps fitting better (rising inlier fraction — which
-            # also means the keep-best rule cannot be trusted upward).
-            # Downward the same bas-relief freedom lets the release walk a long
-            # way below the scan winner (20240918_074134864: winner 2878.9 at
-            # +3.3% released to 2078.1 at -25%).  Either way the walk
-            # contradicts the scan's fixed-f ranking, which is
-            # the more trustworthy measurement, so the band is symmetric; every
-            # legitimate walk observed stayed within +/-10%.  The absolute
-            # floor stays as a plausibility bound — FOV-derived under an
-            # equidistant context, where the pinhole floor would reject the
+            inl_se = float(
+                np.sqrt(
+                    max(inl0 * (1.0 - inl0), 1e-9)
+                    / max(int(out["inlier_denominator"]), 1)
+                )
+            )
+            # The absolute floor is a plausibility bound -- FOV-derived under
+            # an equidistant context, where the pinhole floor would reject the
             # capture's own true focal outright (kerry: f ~ 138 against a
-            # 0.3 x 480 = 144 pinhole floor).
-            if not (best[1] / 1.15 <= f <= 1.15 * best[1]) or f < focal_floor():
-                print(f"release left the scan basin (f = {f:.0f}); keeping previous")
+            # 0.3 x 480 = 144 pinhole floor).  A walk that goes below it ends.
+            if f < focal_floor():
+                print(
+                    f"release went below the focal floor (f = {f:.0f}); "
+                    "keeping previous"
+                )
                 break
+            # The release is expected to stay in the scan's basin, within one
+            # lattice step of the winner in BOTH directions.  Upward is the
+            # affine collapse: on narrow or shallow geometry f -> inf keeps
+            # fitting better (a rising inlier fraction).  Downward the same
+            # bas-relief freedom lets the release walk a long way below the
+            # scan winner (20240918_074134864: winner 2878.9 at +3.3% released
+            # to 2078.1 at -25%).  Such a walk contradicts the scan's fixed-f
+            # ranking.  But the ranking can itself be off by a rung: two
+            # neighbouring rungs that read within the refit tie are told apart
+            # by the structure-free focal only, and a release from the wrong
+            # one moves more than a step toward the optimum.  So a walk that
+            # leaves the basin is followed, and its state is kept only under
+            # the rule after the loop.
+            if kept_in_basin is None and not (best[1] / 1.15 <= f <= 1.15 * best[1]):
+                kept_in_basin = kept
+                print(f"release left the scan basin (f = {f:.0f}); following it")
             print(f"  release round: f = {f:.1f}, inlier<2px {100 * inl:.1f}%")
             inl_best = max(inl_best, inl)
             if inl >= inl_best - REFIT_TIE:
                 kept = (inl, f, rvec, tvec, pts)
             if abs(f - f_prev) < 0.01 * f_prev:
+                settled = True
                 break
             f_prev = f
+        if kept_in_basin is not None:
+            # A walk that left the basin is kept when it SETTLED (a round
+            # moved f by under 1%; a collapse does not, its focal grows every
+            # round) and its kept state counts more inliers than the winner,
+            # over the same rows, by more than RELEASE_LEAVE_SIGMAS standard
+            # errors of the winner's fraction.  Otherwise the state kept
+            # before the walk left stands.
+            gain = kept[0] - inl0
+            if settled and gain > RELEASE_LEAVE_SIGMAS * inl_se:
+                print(
+                    f"release outside the scan basin KEPT: f = {kept[1]:.1f}, "
+                    f"settled, inlier<2px {100 * gain:+.1f} points on the winner "
+                    f"({gain / inl_se:.1f} standard errors)"
+                )
+            else:
+                print(
+                    "release outside the scan basin refused ("
+                    + ("settled" if settled else "did not settle")
+                    + f", inlier<2px {100 * gain:+.1f} points on the winner, "
+                    f"{gain / inl_se:+.1f} standard errors); "
+                    "keeping the state before it left"
+                )
+                kept = kept_in_basin
         inl, f, rvec, tvec, pts = kept
         serial = chosen.get("evo")
         evo_stage(
