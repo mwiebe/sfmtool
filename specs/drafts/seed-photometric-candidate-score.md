@@ -106,7 +106,7 @@ On `seoul_bull_sculpture`: the two correct half-capture candidates score above t
 
 Scoring at the fine tier. The score separates candidates; it does not localise.
 
-Replacing the geometric signals. Reach and focal spread stay as gates; the score is added, not substituted.
+Replacing the geometric signals. The geometric gates of qualification stay; the score is added, not substituted.
 
 ## Open questions
 

@@ -311,8 +311,8 @@ def timings_block():
 # theta >= 90 deg (audited, with Rust tests).  Phase 2 replaced the
 # pinhole-specific ESTIMATORS (affine factorization, pair parallax, rotation
 # core) with ray-space equivalents, and Phase 3b the last one: the focal is
-# scanned over an equidistant band and RELEASED, so the commit bar's
-# focal-observability term and the scan-derived confidence flags apply to a
+# scanned over an equidistant band and RELEASED, so the scan spread that orders
+# the attempts and the scan-derived confidence flags apply to a
 # fisheye capture exactly as they do to a pinhole one.
 
 # The shared context's own accessors, re-exported: `set_camera_context` installs
@@ -4504,9 +4504,9 @@ def rotation_only_hypothesis(
         "flags": ["rotation_only"],
         "kept": int(posed.sum()),
         # No focal scan runs on this model (it has no depth to trade against
-        # focal), so it declares no scan spread -- which is also why
-        # `qualifies` reads it as unqualified, as the rotation-only member is.
-        "spread": 0.0,
+        # focal), so it declares no scan spread, and `qualifies` reads a
+        # member with no scan as unqualified, as the rotation-only member is.
+        "spread": None,
         # The frames this layer was restricted to, when it was: a group layer's
         # provenance is its sibling's frame set.
         "seed_frames": None if images is None else images,
@@ -4569,21 +4569,23 @@ def rotation_only_hypothesis(
 
 def qualifies(res):
     """Whether a committed hypothesis clears the structure-trust gates the rank
-    reads: the commit bar's posed count and focal observability, a release
-    inside the corrected vote band, and no flat-scan / edge-scan /
+    reads: the commit bar's posed count, a focal scan having run on it, a
+    release inside the corrected vote band, and no edge-scan /
     near-static-seed verdict.
 
-    Coverage reach is not one of them.  Reach says how much of the capture a
-    solve connects to, which is what the exploration's commit bar and outcome
-    order read; it is not evidence that the solve is right (a focal-blind
-    sliver and a sound wide solve read alike on it, and the scan spread is
-    what separates them).  The finite candidates' reach readings spread over
-    the whole range, so no bar on it falls in a gap between them."""
-    if res["kept"] < COMMIT_MIN_KEPT or res["spread"] < 0.05:
+    A member that declares no scan spread (``None``: the rotation-only,
+    merged, pooled and relaxed members) had no focal scan, so it does not
+    qualify.  The size of the spread is not read.
+
+    Coverage reach is not one of the gates.  Reach says how much of the
+    capture a solve connects to, which is what the exploration's commit bar
+    and outcome order read; it is not evidence that the solve is right.  The
+    finite candidates' reach readings spread over the whole range, so no bar
+    on it falls in a gap between them."""
+    if res["kept"] < COMMIT_MIN_KEPT or res["spread"] is None:
         return False
     blocking = {
         "vote_divergence",
-        "flat_scan",
         "edge_scan",
         "near_static_seed",
         "ladder_runner_up",
@@ -5303,7 +5305,7 @@ def merge_cover(rung, cover):
         "reach": 0.0,
         "flags": ["merged"],
         "kept": len(names),
-        "spread": 0.0,
+        "spread": None,
     }
     commit_hypothesis(rung, idx, res, write, model="merged")
     kept = set(record.get("kept", []))
@@ -5424,7 +5426,7 @@ def pool_near(rung, k, g, d, f0):
         "reach": capture_reach(np.nonzero(pd)[0]),
         "flags": ["pool_near"],
         "kept": int(pd.sum()),
-        "spread": 0.0,
+        "spread": None,
         "seed_frames": [int(i) for i in g],
     }
     B = bootstrap_module()
@@ -5673,7 +5675,7 @@ def pool_merge(rung, cands, best, path):
         "reach": 0.0,
         "flags": ["pooled"],
         "kept": len(best["names"]),
-        "spread": 0.0,
+        "spread": None,
     }
     commit_hypothesis(rung, idx, res, write, model="pooled")
     kept = set(joint.get("kept", []))
@@ -6135,7 +6137,6 @@ def run_pipeline(
         covis = build_covisibility(o_c, o_i, nw, n_cl)
         groups = [g.images for g in itertools.islice(covis.seed_image_groups(), 8)]
         best = None  # best starved widened outcome across chunks
-        flat = None  # best reach-healthy but focal-blind outcome
         # Deferred PROBES carry the working set they were probed on: under a
         # group-local re-admission two chunks are two cluster spaces, and a
         # probe's pts/posed arrays only mean anything in their own.  (Deferred
@@ -6156,49 +6157,21 @@ def run_pipeline(
             return finish(cand, near_static=near_static)
 
         def committable(outcome):
-            """The full commit bar — posed count, coverage reach AND focal
-            observability, identical to the level loop's break bar.
-
-            Posed count and reach say a window GREW; they say nothing about
-            whether its geometry can read focal, and a flat-scan window
-            commits the whole pipeline to a focal the structure has no
-            opinion about (20240614_224422531 committed a 0.0pp-spread
-            window while observable alternatives were never tried).  The
-            spread is measured here and kept on the outcome, so the level
-            loop reuses the measurement instead of repeating it."""
-            if outcome["kept"] < COMMIT_MIN_KEPT or outcome["reach"] < 0.60:
-                return False
-            outcome["spread"] = scan_spread(outcome)
-            print(
-                f"outcome scan spread {100 * outcome['spread']:.1f}pp "
-                f"[{elapsed():.1f}s]"
-            )
-            return outcome["spread"] >= 0.05
+            """The commit bar: posed count and coverage reach, identical to
+            the level loop's break bar."""
+            return outcome["kept"] >= COMMIT_MIN_KEPT and outcome["reach"] >= 0.60
 
         def defer(outcome, nxt):
             """Below-bar outcome: report it and keep it as a fallback.
 
-            Reach-healthy but focal-blind outcomes are held apart from
-            starved ones; a widened, verified, reach-healthy solve outranks any
-            starved one, so the flat slot wins over the starved slot at the end
-            of the attempt.  Within each slot the outcomes are ordered by
-            ``outcome_key``, the same key that orders healthy outcomes, so
-            the order the groups were tried in decides no slot."""
-            nonlocal best, flat
-            if "spread" in outcome:
-                print(
-                    f"scan flat ({100 * outcome['spread']:.1f}pp); focal not "
-                    f"observable on this window, trying {nxt}"
-                )
-                evo_note(outcome.get("evo"), spread=outcome["spread"])
-                evo_reason(outcome.get("evo"), "deferred_flat_scan")
-                if flat is None or outcome_key(outcome) < outcome_key(flat):
-                    flat = outcome
-            else:
-                print(f"widen starved; trying {nxt}")
-                evo_reason(outcome.get("evo"), "deferred_starved_widen")
-                if best is None or outcome_key(outcome) < outcome_key(best):
-                    best = outcome
+            The fallback outcomes are ordered by ``outcome_key``, the same
+            key that orders healthy outcomes, so the order the groups were
+            tried in does not decide which one is kept."""
+            nonlocal best
+            print(f"widen starved; trying {nxt}")
+            evo_reason(outcome.get("evo"), "deferred_starved_widen")
+            if best is None or outcome_key(outcome) < outcome_key(best):
+                best = outcome
 
         def try_rotation_core():
             rc = (
@@ -6272,8 +6245,6 @@ def run_pipeline(
                 else:
                     evo_reason(serial, "near_static_seed_skipped")
         if rc_only:
-            if flat is not None:
-                return flat
             if best is not None:
                 return best
             # The near-static fallback: a seed the gate rejected, finished
@@ -6349,7 +6320,7 @@ def run_pipeline(
             passes is then finished, and among the outcomes that clear the
             commit bar the one ``outcome_key`` ranks first is returned: which
             group was tried first decides nothing.  Each sub-healthy result
-            folds into the enclosing ``best`` / ``flat`` / ``low_par``
+            folds into the enclosing ``best`` / ``low_par``
             fallbacks the attempt arbitrates at its end, by the same key.
 
             Under a group-local re-admission the chunk is ONE group: the whole
@@ -6590,8 +6561,6 @@ def run_pipeline(
                     low_par = (cand, workset(), serial)
                 else:
                     evo_reason(serial, "near_static_seed_skipped")
-        if flat is not None:
-            return flat
         if best is not None:
             return best
         if low_par is not None:
@@ -6665,18 +6634,17 @@ def run_pipeline(
     # separate a focal-blind video sliver from a sparse-but-wide photo
     # solve: dl-sliver 53% vs south-building-healthy 61%), so the health
     # bar below is an EXPLORATION threshold, not a verdict — below it we
-    # keep trying thinner working sets.  Attempts are arbitrated by FOCAL
-    # OBSERVABILITY first: the coarse fixed-f scan of an observable solve
+    # keep trying thinner working sets.  Attempts are ordered by the scan
+    # spread first: the coarse fixed-f scan of a solve that reads focal
     # peaks (dl thinned: 67->85->67), a bas-relief solve fits every
-    # candidate equally (204251146: 71.8-72.8% across the grid), so the
-    # scan's inlier spread separates them where coverage cannot; coverage
-    # only breaks ties among equally-observable attempts.
+    # candidate equally (204251146: 71.8-72.8% across the grid).  The spread
+    # only orders the attempts, no bar is set on it; coverage breaks ties.
     def coverage(att):
         return att["kept"] * min(att["reach"], 0.60)
 
     def scan_spread(att):
         """Spread (max - min inlier fraction) of the coarse fixed-f scan
-        over the attempt's geometry — the focal-observability score.
+        over the attempt's geometry, which orders the ladder's attempts.
 
         Measured in the attempt's OWN working set: an outcome carries the
         cluster space it was solved in (a group-local re-admission is not the
@@ -6704,8 +6672,7 @@ def run_pipeline(
         return max(inls) - min(inls)
 
     def score(att):
-        spread = att["spread"] if att["spread"] >= 0.05 else 0.0
-        return (spread, coverage(att))
+        return (att["spread"], coverage(att))
 
     def outcome_key(o):
         """Order of one attempt's finished outcomes, best first (a sort key).
@@ -6927,7 +6894,9 @@ def run_pipeline(
             att = attempt(wk, len(keep), keep, allow_rc=False)
         if att is not None:
             att["level"] = level
-            if "spread" not in att:  # attempts measure their own commit bar
+            # The coarse scan runs on an attempt with enough posed frames to
+            # commit; one below that count is scored with a spread of zero.
+            if "spread" not in att:
                 att["spread"] = (
                     scan_spread(att) if att["kept"] >= COMMIT_MIN_KEPT else 0.0
                 )
@@ -6954,12 +6923,8 @@ def run_pipeline(
                 + f", scan spread {100 * att['spread']:.1f}pp [{elapsed():.1f}s]"
             )
             atts.append(att)
-            if (
-                att["kept"] >= COMMIT_MIN_KEPT
-                and att["reach"] >= 0.60
-                and att["spread"] >= 0.05
-            ):
-                # Stop exploring: observable + ample coverage.  Under the rung
+            if att["kept"] >= COMMIT_MIN_KEPT and att["reach"] >= 0.60:
+                # Stop exploring: enough posed frames and reach.  Under the rung
                 # this is the only reason the ladder stops early, and it stops
                 # a GENERATOR rather than a search for one answer -- the
                 # attempts already found still all commit.
@@ -7371,16 +7336,8 @@ def run_pipeline(
                 f"{NEAR_STATIC_DEG:.1f} deg); the geometry cannot observe depth "
                 f"and the released focal is not evidence"
             )
-        if chosen["spread"] < 0.05:
-            flags.append("flat_scan")
-            print(
-                f"FLAT SCAN: the fixed-f scan varied only "
-                f"{100 * chosen['spread']:.1f}pp across the grid — this geometry "
-                f"does not observe focal (bas-relief); do not trust the "
-                f"structure estimate"
-            )
         # A scan that rises MONOTONICALLY to the top edge of the grid is the
-        # upward affine escape wearing an "observable" spread: the inlier fraction
+        # upward affine escape, whatever its spread: the inlier fraction
         # keeps improving as f grows without bound, so no interior optimum exists
         # and the structure has no downward opinion on focal at all (DnDTabletop:
         # 72->83% rising into the edge; the release then tried f=4800).  Spread
@@ -7390,10 +7347,8 @@ def run_pipeline(
         # sat too low (SeoulBull's vote, 16% under its focal) has been extended
         # past its peak by now, so only a rise that outlasts SCAN_EXTEND_MAX
         # more rungs, or reaches the scan band's end, is flagged.
-        if (
-            "flat_scan" not in flags
-            and int(np.argmax(inls_grid)) == len(inls_grid) - 1
-            and np.all(np.diff(inls_grid) >= -EDGE_SCAN_DROP)
+        if int(np.argmax(inls_grid)) == len(inls_grid) - 1 and np.all(
+            np.diff(inls_grid) >= -EDGE_SCAN_DROP
         ):
             flags.append("edge_scan")
             print(
