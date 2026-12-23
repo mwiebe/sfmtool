@@ -375,12 +375,30 @@ the vote moves the winner only by crossing the log-midpoint of two of them.
 
 **Release.** The release walks the focal from the winner with a free-focal
 adjustment, at most three rounds, and stops when the focal moves by under
-1% or leaves 15% of the winner. It keeps the latest round whose inlier
+1% or goes below the focal floor. It keeps the latest round whose inlier
 fraction is within half a point of the best seen, the winner's own
 included. The winner is a lattice rung rather than an optimum in focal, so
 on a flat-topped scan a walk that ties it is kept, and a walk that loses to
 it by more than the tie is not. The release reads the same
 `SFMTOOL_REFIT_TIE`.
+
+A walk is expected to stay within 15% of the winner, one lattice step. A
+walk that leaves that range is followed to its end, and the state it kept
+stands only when both of these hold; otherwise the release keeps the state
+it had before the walk left:
+
+- the walk settled, meaning a round moved the focal by under 1%. A walk
+  into the affine collapse does not settle: its focal grows every round;
+- the kept state's inlier fraction exceeds the winner's by more than
+  `RELEASE_LEAVE_SIGMAS` (3) standard errors of the winner's fraction,
+  `sqrt(p (1 - p) / rows)`, both fractions counted over the same rows.
+
+The scan's ranking can be off by a rung: two neighbouring rungs whose
+refits tie are told apart by the structure-free focal only, and the release
+from the wrong one then moves more than a step. Over the fleet's replayed
+scans the rule keeps five such walks, each ending nearer the reference
+focal, and no walk that ends further from it
+([measurements](seed-hypothesis-loop-measurements.md#a-release-that-leaves-the-scans-range-2026-12-23)).
 
 The half-point tie and the release's tying-step rule were set on the two
 ground-truth captures, `SeoulBull` and `KerryPark480`
