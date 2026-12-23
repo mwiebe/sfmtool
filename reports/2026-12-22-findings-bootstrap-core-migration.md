@@ -22,12 +22,16 @@ and the plain solve.
 - Effort: small to measure.
 - Risk: medium; the check decides which members a pooled or merged candidate holds.
 
+> _Status (2026-12-23): **Partially done** — the pooled and merged files hold the observations under the joint adjustment's own inlier bound, the points with two or more of them, and each point's mean residual. The inlier gate is unchanged: over the fleet it drops four members on its own, two within the pass bars and two outside, and no bar on the share separates them, so whether to remove it is open. Branch `bootstrap-core-migration`._
+
 **A pooled or merged member's posed count includes the images the joint check dropped singly**
 - Location: `scripts/exp_fast_seed.py` (`pool_merge`, `merge_cover`: `shipped`).
 - Problem: `shipped` keeps every image whose member was kept, and does not leave out `dropped_images`, so the manifest's `posed`, `posed_frames`, `reach` and `n_images` count images the written file does not hold. `OmniTemple1`'s pooled member reads 49 posed and its file holds 33; `KerryPark480`'s reads 26 and holds 25. The counts were wrong in the same way before the joint adjustment changed.
 - Proposed fix: leave the names in the joint record's `dropped_images` out of `shipped`.
 - Effort: small.
 - Risk: low.
+
+> _Status (2026-12-23): **Done** — `shipped` leaves out the joint record's `dropped_images` in `pool_merge` and `merge_cover`. Branch `bootstrap-core-migration`._
 
 **The spline rung scores its two arms without the points either arm's passes set aside**
 - Location: `scripts/exp_fast_seed.py` (`spline_release`, `spline_scores`).

@@ -322,7 +322,14 @@ solve. Two adjustments of the pool, which builds a candidate from several
 relaxed members, run the same way for the same reason: the adjustment of a
 pool set's probe, which becomes the root the other members are gated
 against, and the joint adjustment of the pooled set, whose members are then
-checked on their shares of inliers over every observation given. On a
+checked on their shares of inliers over every observation given. The file
+written from the joint adjustment holds the observations whose residual is
+under that adjustment's own inlier bound, five noise levels at the adjusted
+state, the points with at least two such observations, and each point's
+mean residual as its stored error; its manifest entry counts the images the
+file holds
+([measurements](seed-hypothesis-loop-measurements.md#the-pooled-files-tracks-and-image-counts-2026-12-23)).
+On a
 two-fisheye rig capture 7 candidates are within the pass bars with these
 three adjustments run this way and 2 with one plain solve at the first two
 and the passes with their decisions at the third. Each of these adjustments
