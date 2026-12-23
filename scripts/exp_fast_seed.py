@@ -6980,8 +6980,8 @@ def run_pipeline(
 
         # The coarse pass over the scan window (the lattice rungs nearest the
         # structure-free focal), in increasing focal, as (inlier fraction,
-        # focal) per rung.  It is the scan `scan_spread` measures the commit
-        # bar's spread with: the same poses, working set, posed set, row
+        # focal) per rung.  It is the scan `scan_spread` measures an attempt's
+        # spread with: the same poses, working set, posed set, row
         # budget, focals and iteration cap.  So an attempt that has been
         # through `scan_spread` carries the fractions, and the scan runs here
         # only for an attempt that has not (one with too few posed images for
