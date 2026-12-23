@@ -306,7 +306,11 @@ def adjust(cam, pts, obs, C, R, opt_f=False):
     seed-hypothesis-loop-measurements.md, "The widen and the pool as solves
     without decisions").
 
-    Returns ``(C, R, points, residual norms per observation, camera)``."""
+    Returns ``(C, R, points, residual norms per observation, camera,
+    inlier bound)``.  The bound, in pixels, is five noise levels at the
+    adjusted state (the step's ``inlier_bound_px``): the bound the passes
+    would set an observation aside at.  ``_write`` keeps the observations
+    under it."""
     from sfmtool.geometry import bundle_adjust_point_subset
 
     q = Rotation.from_matrix(R).as_quat()[:, [3, 0, 1, 2]]
@@ -336,6 +340,7 @@ def adjust(cam, pts, obs, C, R, opt_f=False):
         np.asarray(out["points"]),
         np.asarray(out["residual_norms"]),
         out["camera"],
+        float(out["inlier_bound_px"]),
     )
 
 
@@ -436,11 +441,11 @@ def joint_merge(
         nm = [n for n, ok in zip(names, k) if ok]
         C0, R0 = C[k], R[k]
         pts, cols, obs = joint_tracks([(files[i], tfs[i]) for i in keep_m], nm)
-        Ca, Ra, pa, res, cam_a = adjust(cam, pts, obs, C0, R0, opt_f)
+        Ca, Ra, pa, res, cam_a, bound = adjust(cam, pts, obs, C0, R0, opt_f)
         if opt_f and not (
             FOCAL_BAND[0] <= cam_a.parameters["focal_length"] / f0 <= FOCAL_BAND[1]
         ):
-            Ca, Ra, pa, res, cam_a = adjust(cam, pts, obs, C0, R0)
+            Ca, Ra, pa, res, cam_a, bound = adjust(cam, pts, obs, C0, R0)
         chk, bad = check_members(owner[k], obs, res, C0, R0, Ca, Ra)
         record[rnd] = {
             "n_images": len(nm),
@@ -464,18 +469,36 @@ def joint_merge(
     record["kept"] = [m for m in keep_m if m != -1]
     record["focal_start"] = f0
     record["focal"] = float(cam_a.parameters["focal_length"])
-    _write(
-        files, nm, Ca, Ra, pa, cols, obs, out, tool_options, cam_a if own_cam else None
+    record["inlier_bound_px"] = bound
+    record["written"] = _write(
+        files,
+        nm,
+        Ca,
+        Ra,
+        pa,
+        cols,
+        obs,
+        res,
+        bound,
+        out,
+        tool_options,
+        cam_a if own_cam else None,
     )
     return record
 
 
-def _write(files, names, C, R, pts, cols, obs, out, tool_options, cam=None):
+def _write(files, names, C, R, pts, cols, obs, res, bound, out, tool_options, cam=None):
     """Write the adjusted merged set, the pick's release as the template.
 
-    The images are written in the image name order every sfmtool writer uses,
-    not in the order the merge reached them.  ``cam``, when given, replaces
-    the template's camera record."""
+    The joint adjustment sets nothing aside, so the file's tracks are chosen
+    here: an observation is written when its residual norm ``res`` is under
+    ``bound`` (the adjustment's own inlier bound, five noise levels at the
+    adjusted state), and a point when at least two of its observations are.
+    A point's stored error is the mean residual norm of its written
+    observations.  The images are written in the image name order every
+    sfmtool writer uses, not in the order the merge reached them.  ``cam``,
+    when given, replaces the template's camera record.
+    Returns the counts of points and observations written and given."""
     from sfmtool.reconstruction import SfmrReconstruction
     from sfmtool.workspace import image_name_order
 
@@ -493,12 +516,15 @@ def _write(files, names, C, R, pts, cols, obs, out, tool_options, cam=None):
     for f in files.values():
         for j, n in enumerate(f["image_names"]):
             src.setdefault(n, (f, j))
-    placed = np.isfinite(pts[:, 0])
+    res = np.asarray(res, dtype=np.float64)
+    fits = np.isfinite(pts[:, 0])[obs["point"]] & (res < bound)
+    placed = np.bincount(obs["point"][fits], minlength=len(pts)) >= 2
     remap = np.cumsum(placed) - 1
-    m = placed[obs["point"]]
+    m = fits & placed[obs["point"]]
     pidx = remap[obs["point"][m]]
     n_pts = int(placed.sum())
     counts = np.bincount(pidx, minlength=n_pts).astype(np.uint32)
+    errors = np.bincount(pidx, weights=res[m], minlength=n_pts) / np.maximum(counts, 1)
     q = Rotation.from_matrix(R).as_quat()[:, [3, 0, 1, 2]]
     d.update(
         image_names=list(names),
@@ -518,7 +544,7 @@ def _write(files, names, C, R, pts, cols, obs, out, tool_options, cam=None):
             np.hstack([pts[placed], np.ones((n_pts, 1))])
         ),
         colors_rgb=np.asarray(cols)[placed].astype(np.uint8),
-        reprojection_errors=np.zeros(n_pts, np.float32),
+        reprojection_errors=errors.astype(np.float32),
         image_indexes=obs["image"][m].astype(np.uint32),
         feature_indexes=obs["feature"][m].astype(np.uint32),
         keypoints_xy=obs["uv"][m].astype(np.float32),
@@ -547,3 +573,9 @@ def _write(files, names, C, R, pts, cols, obs, out, tool_options, cam=None):
     d["metadata"] = meta
     ws = d.pop("workspace_dir")
     SfmrReconstruction.from_data(ws, d).save(str(out))
+    return {
+        "n_points": n_pts,
+        "n_points_given": len(pts),
+        "n_obs": int(m.sum()),
+        "n_obs_given": len(res),
+    }

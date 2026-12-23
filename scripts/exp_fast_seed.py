@@ -5329,7 +5329,14 @@ def merge_cover(rung, cover):
     commit_hypothesis(rung, idx, res, write, model="merged")
     kept = set(record.get("kept", []))
     at = {str(n).replace("\\", "/"): k for k, n in enumerate(rung.names)}
-    shipped = [n for n, o in zip(names, cover["owner"]) if o == -1 or o in kept]
+    # The images the written file holds: those of the pick and the kept
+    # members, less the single images the joint check dropped.
+    dropped = set(record.get("dropped_images", []))
+    shipped = [
+        n
+        for n, o in zip(names, cover["owner"])
+        if (o == -1 or o in kept) and n not in dropped
+    ]
     posed = np.zeros(len(rung.names), bool)
     posed[[at[n] for n in shipped if n in at]] = True
     rung.hypotheses[-1].update(
@@ -5703,7 +5710,14 @@ def pool_merge(rung, cands, best, path):
     }
     commit_hypothesis(rung, idx, res, write, model="pooled")
     kept = set(joint.get("kept", []))
-    shipped = [n for n, o in zip(best["names"], owner) if o == -1 or o in kept]
+    # The images the written file holds: those of the root and the kept
+    # members, less the single images the joint check dropped.
+    dropped = set(joint.get("dropped_images", []))
+    shipped = [
+        n
+        for n, o in zip(best["names"], owner)
+        if (o == -1 or o in kept) and n not in dropped
+    ]
     at = {str(n).replace("\\", "/"): k for k, n in enumerate(rung.names)}
     posed = sorted(at[n] for n in shipped if n in at)
     rung.hypotheses[-1].update(
