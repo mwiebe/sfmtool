@@ -517,3 +517,59 @@ The pick passes on 11 of the 12 against 8, and the candidates passing sum to 184
 - The seed takes longer on every capture, from 1.7 times (`fleetws`) to 6.2 times (`DnDTabletop`), and three times over the twelve (4716 s against 1573 s): each rung of the widen runs several solves of 30 iterations where it ran one.
 
 Images in the pooled member's written file, before / after, where it differs from the manifest's count in either run: `KerryPark480` 10 / 25, `KerryPark360` 21 / 41, `fleetws` 19 / 25, `OmniHilltop` 81 / 45, `OmniTemple1` 26 / 33, `20240915_071403318` 24 / 28, `20250907_000422554` 40 / 38, `20250712_204251146` 52 / 51. `OmniTemple1`'s joint adjustment after the change drops two members and 16 single images, and four of its five remaining members fail the check of the second adjustment, which drops nothing.
+
+## A release that leaves the scan's range (2026-12-23)
+
+**Question.** The release stopped when a round moved the focal more than 15% from the scan's winner. On `OmniTemple1` the refits read 41.8% at the 474.6 px rung and 41.0% at 545.8 px, the lower rung won, and the release's walk to 573 px (reference near 588 px) was refused; `20250907_000422554` is the same case ([above](#the-guard-the-whole-fleet-and-the-flat-scan-bar-2026-12-22)). Is there a reading of the scan and the walk that tells such a walk from the upward escape the limit is there to stop?
+
+**Method.** The scans and releases of the fleet's captures that have a reference were recorded with the pool off, with the scripts as they stood, and those of `20250907_000422554` also with the scripts that produced its tie. Each coarse scan was replayed: every rung refit at the refit budget, and a free release, without the 15% limit, walked from each. For each walk from the winner the replay records the focal and the inlier fraction of every round, counted over the winner's rows, and the rows that are inliers in one state and not in the other. The reference focal is the scored reference's.
+
+**Readings.** Of 356 scans, the walk from the winner leaves the 15% range on 31.
+
+- 14 never settle (no round moves the focal by under 1%). All end further from the reference, most by several times the focal: `20240618_001255975~2` scans from the top rung go from +71% to +706% and beyond with a fraction that rises 3.5 to 7.5 points. A rising fraction alone therefore does not qualify a walk.
+- 17 settle. Their gain over the winner, in points of inlier fraction and in standard errors of the winner's fraction (`sqrt(p (1 - p) / rows)`), with the focal error before and after:
+
+| capture, scan | gain, points | standard errors | focal error, kept before → walk |
+|---|---|---|---|
+| `20250907_000422554` (earlier scripts), 0030 | +15.8 | 16.2 | −16.4% → +2.8% |
+| `20250907_000422554`, 0001 | +6.1 | 8.5 | −16.4% → −1.5% |
+| `20250907_000422554` (earlier scripts), 0001 | +5.3 | 7.9 | −16.4% → −0.8% |
+| `OmniTemple1`, 0001 | +4.7 | 4.2 | −19.3% → −2.3% |
+| `KerryPark480`, 0006 (3 images, 625 rows) | +5.9 | 3.1 | −12.9% → +0.6% |
+| `20250907_000742129`, 0025 | +2.1 | 2.3 | −4.7% → +15.3% |
+| `20240618_001255975~2`, 0043 | +1.3 | 1.7 | +1% → −4.8% |
+| `20250712_204251146`, 0031 | +1.2 | 1.1 | −2.3% → −15.3% |
+| `20240618_001255975~2`, 0001 (recorded twice) | +0.7 | 1.0 | −2.1% → +14.8% |
+| `OmniCoast`, 0037 (3 images, 257 rows) | +2.7 | 0.9 | −18% → +0.4% |
+| `DnDTabletop`, 0019 | +0.3 | 0.6 | +17.9% → +40.5% |
+| `20240614_203547691`, 0038 | +0.4 | 0.5 | +8% → +5.9% |
+| `20240614_224422531`, 0017 | +0.1 | 0.1 | −14.6% → +1.8% |
+| `20240614_225938434`, 0040 | −0.4 | −0.6 | +72.7% → +100.1% |
+| `MurdoSmallAntiqueCat`, 0030 | −1.1 | −1.8 | −8.5% → +19% |
+| `fleetws`, 0019 (2 images, 268 rows) | −3.4 | −1.8 | +1.9% → +30% |
+
+The five walks that gain over 3 standard errors all end within 3% of the reference. Of the others, three would also have ended nearer (`OmniCoast`, `20240614_224422531`, `20240614_203547691`) and the rest further, and nothing read here tells those apart. A paired test on the rows that change state does not separate either: it reads 3.3 for `20240618_001255975~2` scan 0001 and 4.4 for `OmniTemple1`. Walks from every rung of a scan ending at one focal does not separate: on `20240618_001255975~2` scan 0001 the walks from every rung all end 14 to 15% over the reference.
+
+**Rules compared**, each applied to all 356 scans: the scans whose kept focal changes, and how many of those end nearer the reference or further from it.
+
+| rule for keeping a walk that left | changed | nearer | further |
+|---|---|---|---|
+| always | 29 | 9 | 20 |
+| settled | 15 | 8 | 7 |
+| settled, gain over the half-point tie | 11 | 6 | 5 |
+| settled, paired test over 3 | 9 | 5 | 4 |
+| settled, gain over 2 standard errors | 6 | 5 | 1 |
+| settled, gain over 3 standard errors | 5 | 5 | 0 |
+| settled, gain over 4 standard errors | 4 | 4 | 0 |
+
+**Chosen.** A walk that leaves the range is kept when it settled and gains over 3 standard errors (`RELEASE_LEAVE_SIGMAS`). The margin is narrow: the largest gain among the walks it refuses is 2.3 standard errors and the smallest among those it keeps is 3.1.
+
+**Fourteen-capture check.** The eight captures with an approved reference and six others, seeded with the rule and compared with the fleet run before it (`widen` scripts). The rule keeps a walk on three captures and no other log line of the release changes: `OmniTemple1` (574.0 px, +4.7 points, 4.3 standard errors), `KerryPark480` (137.0 px, +5.9 points, 3.1) and `20250907_000422554` (739.8 px, +6.1 points, 8.5).
+
+| capture | candidates within the pass bars, before → after | pick before | pick after |
+|---|---|---|---|
+| `OmniTemple1` (approved) | 11 → 12 of 49 | fail: 4.72°, centre 7.8%, focal −18.3% | pass: 0.42°, 2.8%, +0.6% |
+| `KerryPark480` (approved) | 7 → 8 of 31 | pass: 0.45°, 3.0%, 0.0% | the same |
+| `20250907_000422554` | 29 → 30 of 78 | pass: 0.14°, 0.1%, +1.7% | the same |
+
+The other eleven are unchanged in their pick and their count: `DnDTabletop`, `KerryPark360`, `MurdoSmallAntiqueCat`, `OmniHilltop`, `SeoulBull` and `fleetws` (approved, all passing), `20240618_001255975~2` (passing), and `20240614_224422531` (focal −5.6%), `20240702_224718414` (1.62°), `20240915_073428267` (focal −18.1%) and `20250712_202131684` (focal −14.6%), which fail as before. No result is worse. The pick passes on 8 of the 8 approved captures, against 7 before. The two picks that stay 14 to 18% short are not this case: on neither does the release from the winner leave the 15% range.
