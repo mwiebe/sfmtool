@@ -323,8 +323,11 @@ relaxed members, run the same way for the same reason: the adjustment of a
 pool set's probe, which becomes the root the other members are gated
 against, and the joint adjustment of the pooled set, whose members are then
 checked on their shares of inliers over every observation given. On a
-two-fisheye rig capture these three changes take the candidates within the
-pass bars from 2 to 7
+two-fisheye rig capture 7 candidates are within the pass bars with these
+three adjustments run this way and 2 with one plain solve at the first two
+and the passes with their decisions at the third. Each of these adjustments
+is several solves, and over twelve captures the seed takes about three times
+as long as with one plain solve per rung
 ([measurements](seed-hypothesis-loop-measurements.md#the-widen-and-the-pool-as-solves-without-decisions-2026-12-22)).
 
 Every
