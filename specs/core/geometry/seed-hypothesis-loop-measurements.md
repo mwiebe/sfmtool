@@ -488,3 +488,22 @@ The pick changes on two captures with solves only (`DnDTabletop` from fail at +1
 - In A, D and F the pooled member is its root alone: the joint adjustment, in passes with the decisions on, starts with 49.5% of its observations under 2 px over 39 images, and all three other members fail the check. With the joint adjustment as solves without decisions (G) the pooled member holds 26 images, 25 of them within the bars, at 0.07° and 0.1% in centre; the passing set and the pick are those of F. The schedule's pooled member held 30.
 
 **Decision.** The widen's rung adjustment, the pool set's probe and the pooled set's joint adjustment run the passes' solves with no decision between them. The probe-stage sites stay one plain solve. The evidence for the joint adjustment is one capture's pooled member.
+
+**Check.** The twelve captures of the check above, run again with the three changes, against the run before them. The first eight have an approved reference. The times are from a shared host and are rough.
+
+| capture | candidates passing, before / after | pick before | pick after | pooled member before | pooled member after | seed time, s |
+|---|---|---|---|---|---|---|
+| `KerryPark480` | 2 / 7 | fail, 0.73°, 19.4%, +0.2% | pass, 0.45°, 3.0%, +0.0% | fail, 12 images, 1.93° | pass, 26 images, 0.07° | 130 / 446 |
+| `KerryPark360` | 17 / 18 | pass, 0.26°, 0.9%, −0.1% | pass, 0.34°, 0.3%, +0.0% | pass, 29 images, 0.49° | pass, 48 images, 0.69° | 94 / 190 |
+| `SeoulBull` | 3 / 3 | pass, 0.20°, 0.1%, +2.3% | the same | none | none | 16 / 76 |
+| `fleetws` | 12 / 13 | pass, 0.31°, 0.5%, +1.2% | pass, 0.16°, 0.1%, +2.6% | pass, 21 images, 0.24° | pass, 25 images, 0.11° | 50 / 84 |
+| `DnDTabletop` | 11 / 14 | pass, 0.36°, 0.2%, −2.6% | pass, 0.09°, 0.1%, +3.8% | fail, 20 images, 0.26° | fail, 5 images, 1.17° | 110 / 684 |
+| `MurdoSmallAntiqueCat` | 12 / 17 | pass, 0.23°, 0.1%, −3.3% | pass, 0.31°, 0.1%, −3.4% | fail, 15 images, 14.82° | pass, 15 images, 0.42° | 83 / 191 |
+| `OmniHilltop` | 24 / 27 | pass, 0.14°, 0.7%, +1.1% | pass, 0.11°, 0.6%, +1.0% | fail, 89 images, 1.49°, 5.6% | pass, 53 images, 0.81°, 2.4% | 152 / 565 |
+| `OmniTemple1` | 11 / 11 | fail, 10 posed, 0.82°, 5.8%, +0.9% | fail, 14 posed, 4.72°, 7.8%, −18.3% | pass, 28 images, 0.95° | pass, 49 images, 0.59° | 82 / 205 |
+| `20240915_071403318` | 18 / 22 | pass, 0.44°, 0.2%, +0.5% | pass, 0.59°, 0.3%, +1.2% | pass, 28 images, 0.32° | pass, 28 images, 0.62° | 151 / 414 |
+| `MossyRailing` | 8 / 6 | pass, 0.24°, 0.1%, −1.1% | pass, 0.24°, 0.2%, −1.4% | fail, 50 images, 0.25° | fail, 68 images, 0.50° | 102 / 396 |
+| `20250907_000422554` | 24 / 29 | fail, 1.80°, 0.2%, −16.4% | pass, 0.14°, 0.1%, +1.7% | pass, 41 images, 0.24° | pass, 38 images, 0.35° | 435 / 1097 |
+| `20250712_204251146` | 15 / 17 | fail, 0.27°, 0.1%, −9.0% | pass, 0.21°, 0.9%, −4.7% | fail, 52 images, 0.39° | fail, 52 images, 0.33° | 168 / 368 |
+
+The pick passes on 11 of the 12 against 8, and the candidates passing sum to 184 against 157. Three things are worse. `OmniTemple1`'s pick, which failed on centre, now widens to 14 images and ends 18.3% short in focal at 4.72°. `MossyRailing` has 6 candidates passing against 8, with a pick that is the same to within 0.3 points. `DnDTabletop`'s pooled member holds 5 images against 20, and fails the bars in both runs. The seed takes about three times as long over the twelve (4716 s against 1573 s): each rung of the widen now runs several solves of 30 iterations where it ran one.
