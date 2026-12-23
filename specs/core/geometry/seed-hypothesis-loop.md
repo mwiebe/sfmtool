@@ -205,10 +205,9 @@ nearest rung is proposed in
 
 The attempt's outcome is the finished group that the OUTCOME ORDER puts
 first among those that clear the commit bar. When none clears it, the
-outcome is the first by the same order among the reach-healthy but
-focal-blind outcomes (kept frames and reach at the bar, scan spread under
-it), then among the starved ones, then the near-static and the
-unmeasurable fallbacks. The outcome order compares, in turn:
+outcome is the first by the same order among the starved outcomes (kept
+frames or reach under the bar), then the near-static and the unmeasurable
+fallbacks. The outcome order compares, in turn:
 
 1. exploration reach, higher first: the share of the pass's images the
    posed set is connected to in the pass's own covisibility graph (8 shared
@@ -241,8 +240,8 @@ which finished group stands for an attempt.
 ## Focal scan
 
 The focal scan reads the posed geometry's inlier fraction at a series of
-fixed focals, and its results set the commit bar's scan spread, the focal
-the release starts from, and the `flat_scan` and `edge_scan` flags. An
+fixed focals, and its results set the scan spread that orders a pass's
+attempts, the focal the release starts from, and the `edge_scan` flag. An
 inlier fraction here, as for a probe and a release round, is counted from
 what the adjustment step returns
 ([point-subset-adjustment.md](point-subset-adjustment.md#the-adjustment-step)):
@@ -329,10 +328,14 @@ verdict, or the nominal probe focal when there is no vote) chooses only the
 WINDOW: the 5 rungs nearest it, shifted to stay inside the band. A vote that
 moves by less than half a step from its nearest rung moves no scanned focal,
 and two votes either side of a midpoint scan windows that share 4 rungs.
-The commit bar's spread is measured over this window.
+The scan spread, the difference between the highest and the lowest inlier
+fraction of the window's rungs, is measured over this window. It orders
+the pass's attempts ([Ladder dedup](#ladder-dedup)) and is recorded with
+each candidate; no bar is set on it, and neither the commit bar nor
+qualification reads its size.
 
 **Extension.** The release's scan starts from the window's readings at a
-light adjustment budget. They are the readings the commit bar's spread is
+light adjustment budget. They are the readings the scan spread is
 measured over, from the same poses, posed set, selection and budget, so an
 attempt whose spread was measured keeps them and the release does not
 evaluate the window again. When the best rung is at an end of the window, the scan
@@ -381,8 +384,9 @@ peak at the bottom rung sets no flag.
 
 A pass runs its exploration over successively thinned working sets and
 ends with several finalists. They are ranked by score (scan spread,
-floored to zero below the observability bar, then coverage: posed count
-times capture reach, saturated at 60%) and de-duplicated: a finalist
+then coverage: posed count times capture reach, saturated at 60%; an
+attempt with fewer kept frames than the commit bar's posed count has no
+scan and a spread of zero) and de-duplicated: a finalist
 whose relative rotations agree with an already-kept one within the
 pose-noise scale (median relative-rotation disagreement at or below 5°
 over the frames they both pose) collapses into it, and the better-scored
@@ -398,22 +402,23 @@ Each committed candidate records its released focal, released inlier
 fraction, capture-level coverage reach, scan spread, confidence flags,
 and the log-focal distance between its release and the bias-corrected
 capture-level vote. A candidate QUALIFIES when the structure-trust gates
-all hold: the commit bar's posed count and scan spread, the release
-inside the corrected vote band, and no flat-scan, edge-scan or
-near-static-seed verdict. The commit bar's posed count is
+all hold: the commit bar's posed count, a focal scan having run on the
+candidate (the rotation-only, merged, pooled and relaxed members have none
+and do not qualify), the release inside the corrected vote band, and no
+edge-scan or near-static-seed verdict. The commit bar's posed count is
 `min(8, cap - 1)` kept frames for the core cap `SFMTOOL_SCAN_CAP`
 (default 8, so 7 frames): the probe grows a seed group to the cap, and a
 bar equal to the cap fails on the first frame lost in growth.
 
 The commit bar that decides whether an attempt's outcome commits and whether
-the ladder stops early also asks for an exploration reach of 60% on the pass's
-own covisibility graph. That part steers exploration only: an outcome under it
+the ladder stops early is that posed count and an exploration reach of 60% on
+the pass's own covisibility graph. The reach part steers exploration only: an outcome under it
 is not refused but kept as one of the attempt's fallbacks, which the outcome
 order compares by reach first, and the pass goes on to thinner working sets.
 Qualification does not read reach. Reach says how much of the capture a solve
-connects to, not whether the solve is right: a focal-blind window and a sound
-one can connect to the same share of a capture, and the scan spread is what
-tells them apart. A seed window of a few frames on a capture of a few hundred
+connects to, not whether the solve is right: a window that does not fix the
+focal and a sound one can connect to the same share of a capture. A seed
+window of a few frames on a capture of a few hundred
 images connects to a tenth of it or less, and on smaller captures the
 candidates' readings spread across the range, so a bar on reach would refuse
 every candidate of a large capture and sit beside some candidate's reading on

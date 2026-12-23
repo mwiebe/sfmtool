@@ -147,7 +147,7 @@ def relaxed_res(result, data, reach, f_source=None):
         "kept": int(posed.sum()),
         # No focal scan runs on a relaxed member: its lens is read by the
         # releases, not by a scan, so it declares no scan spread.
-        "spread": 0.0,
+        "spread": None,
         "lens": result.lens,
         "data": data_x,
         "release_pts": pts,

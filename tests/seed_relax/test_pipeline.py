@@ -264,7 +264,7 @@ def test_the_writer_arrays_describe_the_extended_member(relaxed):
 def test_the_release_record_reads_as_an_unqualified_relaxed_member(relaxed):
     res = release.relaxed_res(relaxed, _data(_member()), reach=0.9)
     assert res["flags"] == ["relaxed"]
-    assert res["spread"] == 0.0
+    assert res["spread"] is None
     assert res["kept"] == N_FRAMES
     assert 0.0 <= res["inl"] <= 1.0
     assert res["n_points_written"] <= len(res["release_pts"])

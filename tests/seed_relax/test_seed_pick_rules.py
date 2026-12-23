@@ -25,15 +25,20 @@ def test_qualification_does_not_read_reach(reach):
     assert FS.qualifies(_res(reach=reach))
 
 
-def test_qualification_reads_the_posed_count_and_the_scan_spread():
+def test_qualification_reads_the_posed_count():
     assert not FS.qualifies(_res(kept=FS.COMMIT_MIN_KEPT - 1))
-    assert not FS.qualifies(_res(spread=0.049))
-    assert FS.qualifies(_res(spread=0.05))
 
 
-@pytest.mark.parametrize(
-    "flag", ["vote_divergence", "flat_scan", "edge_scan", "near_static_seed"]
-)
+@pytest.mark.parametrize("spread", [0.0, 0.001, 0.049, 0.05, 0.5])
+def test_qualification_does_not_read_the_size_of_the_scan_spread(spread):
+    assert FS.qualifies(_res(spread=spread))
+
+
+def test_a_member_with_no_focal_scan_does_not_qualify():
+    assert not FS.qualifies(_res(spread=None))
+
+
+@pytest.mark.parametrize("flag", ["vote_divergence", "edge_scan", "near_static_seed"])
 def test_a_blocking_flag_disqualifies(flag):
     assert not FS.qualifies(_res(flags=[flag]))
 

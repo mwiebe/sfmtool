@@ -448,4 +448,6 @@ What other bars would do to the pick, with qualification recomputed from the sav
 | 3 or 4 | 6 of 8 / 14 of 31 | 5 of 8 / 14 of 31 | 5 of 8 / 19 of 31 |
 | 0 to 2 | 6 of 8 / 14 of 31 | 5 of 8 / 14 of 31 | 6 of 8 / 19 of 31 |
 
-The pick changes on two captures with solves only (`DnDTabletop` from fail at +12.4% to pass at −2.6%, and `20240906_081206935` from pass at +0.1% to pass at +3.4%), on two with decisions on and on three with the schedule; no pick that passes at 5 points fails at a lower bar. Two captures are too few to set a bar on, and a lower bar or none is a choice about what `flat_scan` is for, so the bar stays at 5 points.
+The pick changes on two captures with solves only (`DnDTabletop` from fail at +12.4% to pass at −2.6%, and `20240906_081206935` from pass at +0.1% to pass at +3.4%), on two with decisions on and on three with the schedule; no pick that passes at 5 points fails at a lower bar. Two captures are too few to set a bar on.
+
+**Decision.** The seed has no flat-scan test. The bar does not separate candidates by quality and the counting noise gives no bar of its own, so the 5 point bar is not replaced by another one: qualification, the commit bar and the ladder's score read no bar on the spread, and no `flat_scan` flag is set. The spread still orders a pass's attempts and is recorded with each candidate.
