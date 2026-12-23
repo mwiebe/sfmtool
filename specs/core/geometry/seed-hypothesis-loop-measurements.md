@@ -573,3 +573,29 @@ The five walks that gain over 3 standard errors all end within 3% of the referen
 | `20250907_000422554` | 29 → 30 of 78 | pass: 0.14°, 0.1%, +1.7% | the same |
 
 The other eleven are unchanged in their pick and their count: `DnDTabletop`, `KerryPark360`, `MurdoSmallAntiqueCat`, `OmniHilltop`, `SeoulBull` and `fleetws` (approved, all passing), `20240618_001255975~2` (passing), and `20240614_224422531` (focal −5.6%), `20240702_224718414` (1.62°), `20240915_073428267` (focal −18.1%) and `20250712_202131684` (focal −14.6%), which fail as before. No result is worse. The pick passes on 8 of the 8 approved captures, against 7 before. The two picks that stay 14 to 18% short are not this case: on neither does the release from the winner leave the 15% range.
+
+## The pooled file's tracks and image counts (2026-12-23)
+
+**Question.** The joint adjustment of a pooled or merged set sets nothing aside, so the file written from it held every joint track with a stored error of zero, and the manifest's posed count included the images the joint check dropped singly. What does the file hold when it is written from the observations under the adjustment's own inlier bound, and does anything downstream change?
+
+**The joint check's inlier gate.** Over the fleet run before this change, 198 members were read at the first joint adjustment on 36 captures. A member is called within when its own candidate is within 1° and 5% in centre of the reference; 193 of the 198 have a scored candidate. The 123 members within read a median inlier share of 0.92 (lowest 0.24, tenth percentile 0.70); the 70 outside read 0.88 (lowest 0.15, tenth percentile 0.63). The 0.5 gate alone, without the movement rule, drops four members: two within (2 and 7 images) and two outside (1 image at 1.88°, and 6 images at 5.2% in centre). The movement rule drops 31. The gate is kept as it is; it separates nothing at this bar and no other bar on the share does.
+
+**The written file.** Fourteen captures seeded before and after. The pooled member of each, with the adjustment's inlier bound and what the file holds of what the adjustment was given:
+
+| capture | bound, px | points written | observations written | posed in the manifest, before → after |
+|---|---|---|---|---|
+| `20240614_224422531` | 1.1 | 4022 of 4046 | 12092 of 12359 | 28 → 28 |
+| `20240618_001255975~2` | 2.1 | 9130 of 9775 | 24769 of 29040 | 89 → 85 |
+| `20240702_224718414` | 2.4 | 3691 of 3909 | 9838 of 10579 | 33 → 31 |
+| `20240915_073428267` | 2.5 | 3572 of 3619 | 9257 of 9537 | 21 → 20 |
+| `20250712_202131684` | 3.1 | 3102 of 3127 | 13561 of 14153 | 62 → 59 |
+| `20250907_000422554` | 1.9 | 6099 of 6282 | 19479 of 20458 | 38 → 38 |
+| `DnDTabletop` | 2.0 | 823 of 883 | 1662 of 1805 | 5 → 5 |
+| `KerryPark360` | 4.4 | 3773 of 3927 | 10661 of 11364 | 48 → 41 |
+| `KerryPark480` | 0.4 | 1237 of 1379 | 3156 of 3598 | 26 → 25 |
+| `MurdoSmallAntiqueCat` | 3.4 | 2743 of 2798 | 6329 of 6499 | 15 → 15 |
+| `OmniHilltop` | 5.0 | 4625 of 4734 | 16770 of 17439 | 53 → 45 |
+| `OmniTemple1` | 6.4 | 2223 of 2497 | 7537 of 8343 | 49 → 33 |
+| `fleetws` | 2.8 | 2449 of 2985 | 6810 of 8209 | 25 → 25 |
+
+`SeoulBull` commits no pooled member. The file leaves out 1 to 18% of the points and 2 to 17% of the observations. The posed count now equals the images the file holds. On all fourteen captures the pick, its errors against the reference and the count of candidates within the pass bars are the same before and after.
