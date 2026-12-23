@@ -29,6 +29,8 @@ import os
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+import seed_camera
+
 #: Images per neighbourhood: the centre plus its ``COVER_SIZE - 1`` most
 #: covisible images.  The study's sibling-posed groups were 3-28 images; 16
 #: is the middle of that range and keeps each relaxation small.
@@ -291,12 +293,18 @@ def adjust(cam, pts, obs, C, R, opt_f=False):
     adjustment step, every observation given; the camera is held unless
     ``opt_f`` releases its focal.
 
-    The step adjusts in passes, which set aside the observations and points
-    that do not fit before the members are checked on their shares of inliers:
-    the merged members have each passed their gates, so the set is near its
-    answer, and a mismatch left in the solve would pull a sound member's
-    images.  A point the passes set aside comes back unplaced, with infinite
-    residual norms, so its observations count against the image they are in.
+    The step runs the passes' solves with no decision between them
+    (``seed_camera.SOLVES_WITHOUT_DECISIONS``): the loss scale narrows from
+    solve to solve and each solve's guard leaves out the observations far
+    from its start, so a mismatch does not pull a sound member's images, and
+    no observation or point is set aside and no image is resected.  The
+    members are then checked on their shares of inliers over every
+    observation given.  With the decisions on, the merged set of a two-fisheye
+    rig capture, which starts with half its observations under 2 px, lost
+    every member but its root to the check and ended at the root's 20 images;
+    with no decision it ends at 26 (specs/core/geometry/
+    seed-hypothesis-loop-measurements.md, "The widen and the pool as solves
+    without decisions").
 
     Returns ``(C, R, points, residual norms per observation, camera)``."""
     from sfmtool.geometry import bundle_adjust_point_subset
@@ -315,6 +323,7 @@ def adjust(cam, pts, obs, C, R, opt_f=False):
         images=np.ones(len(C), bool),
         opt_f=opt_f,
         free_points_cross=False,
+        passes=seed_camera.SOLVES_WITHOUT_DECISIONS,
         max_iters=60,
         min_obs=12,
     )

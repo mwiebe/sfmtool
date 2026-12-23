@@ -2704,7 +2704,11 @@ def adjust_point_subset(
     a release round against the scan's winner: the decisions read their bounds
     in the noise level of the state they judge, so a state that fits its
     consensus more tightly sets aside more of the rest and counts fewer
-    inliers.  ``max_nfev`` is the iteration budget of each solve.
+    inliers.  It is also for the adjustment after a rung of the widen and for
+    a pool set's probe, whose starts hold gross mismatches that one plain
+    solve, with its wide loss scale, does not leave, and whose disagreeing
+    observations must still stay in the solve.  ``max_nfev`` is the iteration
+    budget of each solve.
 
     The step's ``inlier_count`` and ``inlier_fraction`` are replaced by the
     counts under ``ADJUST_INLIER_PX`` (``_count_inliers``).  Returns the step's
@@ -3056,11 +3060,20 @@ def widen(
             pts,
             row_budget(posed, rank_c),
             opt_f=False,
-            # One plain solve: a far rung is there to break the structure's
-            # bas-relief compensation, so its observations disagree with the
-            # state by design.  The passes would set them aside, or resect the
-            # image back onto the structure it is meant to correct.
-            plain=True,
+            # The passes' solves with no decision between them.  A far rung is
+            # there to break the structure's bas-relief compensation, so its
+            # observations disagree with the state by design: the passes'
+            # decisions would set them aside, or resect the image back onto
+            # the structure it is meant to correct, and with no decision
+            # every one of them stays in every solve and moves the poses.
+            # One plain solve is not enough here.  Its loss scale is wide
+            # enough that the gross mismatches of a widened window hold the
+            # state where it started, and three times the iterations do not
+            # change that; the loss scale that narrows from solve to solve
+            # and the guard do (specs/core/geometry/
+            # seed-hypothesis-loop-measurements.md, "The widen and the pool
+            # as solves without decisions").
+            no_decisions=True,
             max_nfev=30,
         )
         rvec, tvec, pts = out["state"]
@@ -5374,9 +5387,14 @@ def pool_near(rung, k, g, d, f0):
                 pts,
                 row_budget(posed, rank_c),
                 opt_f=False,
-                # One plain solve, as the capture's own probes take: a probe
-                # is a grown seed at an unscanned focal.
-                plain=True,
+                # The passes' solves with no decision between them, where
+                # the capture's own probes take one plain solve.  A pool
+                # set's probe becomes the root of the pooled member, and
+                # after one plain solve its gross mismatches still hold the
+                # state, so the root fails; the narrowing loss scale and the
+                # guard let the solves leave them, and nothing is set aside,
+                # so the probe is still scored over every selected row.
+                no_decisions=True,
                 max_nfev=30,
             )
             rvec, tvec, pts = out["state"]

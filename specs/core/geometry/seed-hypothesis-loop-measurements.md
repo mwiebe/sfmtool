@@ -453,3 +453,38 @@ The pick changes on two captures with solves only (`DnDTabletop` from fail at +1
 **Decision.** The seed has no flat-scan test. The bar does not separate candidates by quality and the counting noise gives no bar of its own, so the 5 point bar is not replaced by another one: qualification, the commit bar and the ladder's score read no bar on the spread, and no `flat_scan` flag is set. The spread still orders a pass's attempts and is recorded with each candidate.
 
 **Check.** Twelve captures run again with no flat-scan test (the eight approved, among them `SeoulBull`, both `KerryPark` sizes and `fleetws`): every candidate of every capture has the same posed count, rotation, centre and focal error as with the bar, so the exploration commits the same attempts, and no candidate gains `edge_scan`. The pick changes on the two captures the recomputed qualification named: `DnDTabletop` from the second candidate (fail, 12.4% long) to the first (pass, 0.36°, 0.2%, 2.6% short), and `20240906_081206935` from the second candidate (pass, 0.1% long) to the first (pass, 3.4% long). The pick passes on 9 of the 12 against 8; the three that fail, `KerryPark480` and `OmniTemple1` on centre and `20250907_000422554` on focal, are the same picks as with the bar.
+
+## The widen and the pool as solves without decisions (2026-12-22)
+
+**Question.** On `KerryPark480` (48 images, 24 rig frames of two fisheyes, approved reference) 7 candidates were within the pass bars with the schedule and 2 are with the passes and the plain solve, and the pick fails on centre in both. Which adjustment accounts for the difference, and what should it run?
+
+**Where the error enters.** Median rotation error against the reference of the capture's 8-image probes, of the windows after the widen, and of the states before the spline rung:
+
+| | probes, median | probes under 1° | after the widen | before the spline rung |
+|---|---|---|---|---|
+| schedule | 0.71° | 18 of 25 | 0.82° | 1.27° |
+| passes and plain solve | 3.15° | 0 of 28 | 4.00° | 2.01° |
+| every plain site as solves without decisions | 0.91° | 5 of 10 | 0.88° | 1.28° |
+
+**The pick's centre error.** The pick's median centre error (12.7% of the extent with the schedule, 19.4% with the passes and the plain solve) is an error of baseline along the camera path, not a scatter of misplaced cameras. With the schedule the step between consecutive rig frames is 0.55 to 0.60 of the reference's over frames 0 to 12 and between 0.00 and 2.30 of it over frames 12 to 18, so the path is two segments at different scales; the residual after the best similarity is 12.7% and after the best affine map 3.3%, and the two fisheyes of a rig frame carry the same error (they differ by 0.6% of the extent). With the passes and the plain solve frames 0 to 5 are at one position (step ratios of 0.00) and three steps carry the whole extent.
+
+**Variants.** Each variant runs `SOLVES_WITHOUT_DECISIONS` in place of the plain solve at the named sites, and nothing else differs. "Probe stage" is the window seed, the growth loop and the capture's grown probes. A candidate passes within 1° of median rotation, 5% of median centre and 5% of focal.
+
+| variant | candidates passing | pick | finite candidates passing | pooled member |
+|---|---|---|---|---|
+| passes and plain solve, as before | 2 | fail, 20 posed, 0.73°, 19.4% | 0 | fail, 12 images, 1.93° |
+| A: every plain site | 5 | pass, 24 posed, 0.45°, 3.0% | 2 | pass, 20 images, 0.10° |
+| B: probe stage only | 2 | fail, 19.4%, the same pick | 0 | fail, 8 images |
+| C: the widen's rung adjustment only | 5 | pass, 24 posed, 0.45°, 3.0% | 3 | fail, 12 images, 1.93° |
+| D: the pool set's probe only | 3 | fail, 19.4%, the same pick | 0 | pass, 20 images, 0.10° |
+| E: the widen's rung adjustment as a plain solve of 90 iterations, not 30 | 3 | fail, 23 posed, 1.21°, 20.1% | 1 (3 posed) | fail, 12 images |
+| F: the widen's rung adjustment and the pool set's probe | 7 | pass, 24 posed, 0.45°, 3.0% | 3 | pass, 20 images, 0.10°, 0.1% |
+| G: F and the pooled set's joint adjustment | 7 | pass, the same pick | 3 | pass, 26 images, 0.07°, 0.1% |
+| schedule, for reference | 7 | fail, 24 posed, 1.09°, 12.7% | 2 | pass, 30 images, 0.10° |
+
+- The widen's rung adjustment is the site that decides the pick (C). More iterations of the plain solve do not (E): the plain solve's loss scale is 40 noise levels of its start, and on a widened window with gross mismatches the solve stays where it started. The loss scale that narrows from solve to solve and the guard are what change it. Nothing is set aside, so the far rung's observations still move the poses.
+- The probe-stage sites alone change no pick and no passing count (B), and adding them to the widen and the pool gives fewer passing candidates (A, 5, against F, 7).
+- The pool set's probe as solves without decisions gives the pool a root that passes (D, F). With the plain solve the root was a pool near-field candidate at 1.93°.
+- In A, D and F the pooled member is its root alone: the joint adjustment, in passes with the decisions on, starts with 49.5% of its observations under 2 px over 39 images, and all three other members fail the check. With the joint adjustment as solves without decisions (G) the pooled member holds 26 images, 25 of them within the bars, at 0.07° and 0.1% in centre; the passing set and the pick are those of F. The schedule's pooled member held 30.
+
+**Decision.** The widen's rung adjustment, the pool set's probe and the pooled set's joint adjustment run the passes' solves with no decision between them. The probe-stage sites stay one plain solve. The evidence for the joint adjustment is one capture's pooled member.

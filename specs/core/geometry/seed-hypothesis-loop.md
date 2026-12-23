@@ -309,15 +309,34 @@ release rounds' fractions fell from round to round as the fit tightened, so the
 release kept the scan's rung; with them off the same five end within 5% of it
 ([measurements](seed-hypothesis-loop-measurements.md#scan-and-release-over-every-observation-2026-12-22)).
 
+The adjustment after each rung of the widen also runs the passes' solves with
+no decision between them. A rung is added so that its observations disagree
+with the structure and correct it, so none of them may be set aside and the
+image may not be resected back onto the structure. One plain solve does not
+do this on a widened window that holds gross mismatches: its loss scale, 40
+noise levels of the start, is wide enough that the mismatches hold the state
+where it started, and three times the iterations give the same result. The
+loss scale that narrows from solve to solve and the guard let the solves
+leave the mismatches, while every observation of the rung stays in every
+solve. Two adjustments of the pool, which builds a candidate from several
+relaxed members, run the same way for the same reason: the adjustment of a
+pool set's probe, which becomes the root the other members are gated
+against, and the joint adjustment of the pooled set, whose members are then
+checked on their shares of inliers over every observation given. On a
+two-fisheye rig capture these three changes take the candidates within the
+pass bars from 2 to 7
+([measurements](seed-hypothesis-loop-measurements.md#the-widen-and-the-pool-as-solves-without-decisions-2026-12-22)).
+
 Every
 other adjustment before the scan is one plain solve over every selected
 observation, with nothing set aside and no image resected (the passes with
 one pass and every decision step off): a window seed from a factorization or
-a ray pair, the adjustment after every third image of the growth loop, the
-adjustment after each rung of the widen, and the adjustment of a grown probe.
+a ray pair, the adjustment after every third image of the growth loop, and
+the adjustment of a grown probe of the capture.
 There the cameras may still be misplaced, and the observations the passes
-would set aside are the ones that show it; a rung of the widen is added so
-that its observations disagree with the structure and correct it.
+would set aside are the ones that show it. With these three as solves
+without decisions as well, the same rig capture has 5 candidates within the
+bars rather than 7, so they stay plain.
 
 **Lattice.** The scan's focals are rungs of one lattice per capture,
 `max(w, h) * 1.15^k` px for integer `k`, kept inside the scan band (the
