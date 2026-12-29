@@ -64,6 +64,13 @@ and the plain solve.
 - Effort: small to measure.
 - Risk: medium; the rung decides whether a hypothesis ships a lens.
 
+**A relaxed member depends on the scale its starting centres are stated in**
+- Location: `scripts/seed_relax/relaxation.py` (`relax_oriented`), `scripts/seed_relax/structure.py` (`triangulate_placed`, `stage_adjust`).
+- Problem: translation averaging states its centres up to scale, so a relaxed member should not depend on the scale. It does. On the five rotation-only members a fisheye capture relaxes in its pool, the starting centres were multiplied by 0.5, 0.59, 1.41, 1.7 and 2 and nothing else was changed. Two members changed by at most 11 finite points of about 1330 and 1860, and two by at most 15 of about 2000 and 1615. The fifth, of 10 frames, kept 675 finite points at a median error of 1.2 px at the scale the averaging gives, and 318 to 373 at 9.0 to 11.4 px at each of the others. A factor of 1 + 1e-9 alone took one member from 1615 finite points to 1506. Main's change of the averaging's scale (#1897) therefore moves the relaxed members without any fault in either: that fifth member had 829 finite points at 0.72 px before it.
+- Proposed fix: find which step reads the scale (the adjustments, or a step between them), and state the centres at one scale chosen from the scene, such as a median depth of one, before the first triangulation. Then measure what is left of the sensitivity, since the factor of 1 + 1e-9 shows that some of it is not the scale but the start being close to more than one solution.
+- Effort: small to measure.
+- Risk: medium; it changes every relaxed member.
+
 ## Hygiene
 
 **Two files of `scripts/seed_relax` are not in ruff's format, and the format and lint tasks do not cover `scripts/`**
