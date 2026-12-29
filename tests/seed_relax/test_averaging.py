@@ -161,8 +161,10 @@ def test_a_frame_on_one_lengthless_edge_is_loose():
 
 def _stage_centres(centres, pairs, first_frame):
     """`stage_centres` over exact directions with no depths, the frames
-    numbered from ``first_frame``."""
+    numbered from ``first_frame``.  The direction of edge ``(0, 1)`` is
+    reversed, which the centres place backwards."""
     dirs, quality = _edges(centres, pairs, jitter=0.0)
+    dirs[(0, 1)] = -dirs[(0, 1)]
     named = {(i + first_frame, j + first_frame): d for (i, j), d in dirs.items()}
     weight = {(i + first_frame, j + first_frame): w for (i, j), w in quality.items()}
     per_frame = {f + first_frame: None for f in range(len(centres))}
@@ -181,6 +183,7 @@ def test_a_loose_frame_is_left_out_of_the_placed_centres():
     # The readings per edge are those of the edges between placed frames.
     assert census["n_edges"] == len(pairs) + 1
     assert census["n_edges_solved"] == len(pairs)
+    assert census["n_neg_lambda"] == 1
     alone = _stage_centres(TRUE_CENTRES, pairs, 10)[1]
     for k in ("neg_lambda_frac", "edge_res_med", "lam_med"):
         assert census[k] == alone[k]

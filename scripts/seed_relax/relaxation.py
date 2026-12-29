@@ -38,9 +38,11 @@ def stage_centres(m, per_frame, dirs, quality, tol, depths=None):
     Returns ``(placed, census)``.  ``placed`` holds a centre for each frame of
     the part of the component the averaging solved.  The component's other
     frames are absent from it, and the census lists them under
-    ``loose_frames``, as the member's own frame ids; the readings per edge are
-    taken over the edges between placed frames.  ``placed`` is empty where the
-    averaging solved nothing, with the reason in the census."""
+    ``loose_frames``, as the member's own frame ids.  ``n_neg_lambda``,
+    ``neg_lambda_frac``, ``edge_res_med`` and ``lam_med`` are taken over the
+    edges between placed frames, and the readings of the edges' own lengths
+    over every edge of the component.  ``placed`` is empty where the averaging
+    solved nothing, with the reason in the census."""
     del m, tol
     frames = graph.largest_component(sorted(per_frame), dirs)
     inside = set(frames)

@@ -71,6 +71,20 @@ and the plain solve.
 - Effort: small to measure.
 - Risk: medium; it changes every relaxed member.
 
+**A member refused for having no centres does not record why**
+- Location: `scripts/seed_relax/pipeline.py` (the `out.get("failed")` branch after `relaxation.relax_oriented`).
+- Problem: `stage_centres` puts the reason and the reading of the graph (free directions, loose frames, edges with a length) in the census, under `centres`. The refusal branch copies only the frame, edge and baseline counts, so the result holds the refusal `no centres` and drops the rest. A relaxed member that is not refused has the same reading under `cen_*`.
+- Proposed fix: copy the `centres` census into the result before the refusal returns, as the other branch does, with a test on a graph that has no solution.
+- Effort: small.
+- Risk: low.
+
+**The relaxation's list of fisheye models lacks two, and its focal reading fails on every two-focal model**
+- Location: `scripts/seed_relax/lens.py` (`FISHEYE_MODELS`, `base_focal`).
+- Problem: `RADIAL_FISHEYE` and `RAD_TAN_THIN_PRISM_FISHEYE` are not in the list, so `family_of` calls them `pinhole`. `base_focal` reads the parameter `focal_length`, which `FISHEYE`, `OPENCV_FISHEYE` and the other models with two focals do not have, so it raises `KeyError`. The seed gives its members only single-focal cameras of other models, so no run reaches either.
+- Proposed fix: complete the list, and either read the focal from `focal_lengths` or refuse a two-focal camera with a message.
+- Effort: small.
+- Risk: none.
+
 ## Hygiene
 
 **Two files of `scripts/seed_relax` are not in ruff's format, and the format and lint tasks do not cover `scripts/`**

@@ -150,10 +150,11 @@ The relaxation's census holds what each member's own form said: the largest
 eigenvalue, the two smallest as fractions of it, their ratio, how many
 directions were left free, which frames were loose and whether the centres were
 read off the null space -- once for the directions alone and once with the
-lengths in -- beside how many edges stated a length at all. The counts and
-medians over the edges are over those between placed frames. A graph with no
-solution refuses the member, and its reason in the census says whether a
-direction was left free with no length stated.
+lengths in -- beside how many edges stated a length at all. The number of edges
+the centres place backwards, the median residual and the median length along the
+direction are over the edges between placed frames. A graph with no solution
+refuses the member, and its reason in the census says whether a direction was
+left free with no length stated.
 
 ## Fix the orientation
 

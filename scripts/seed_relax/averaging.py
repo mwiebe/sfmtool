@@ -11,7 +11,8 @@ key order.  See ``specs/core/geometry/translation-averaging.md``.
 
 Provenance: the study's `relaxlib.centres_by_averaging` (316-374).  The growth
 route beside it in the same module is not carried: it stalls wherever the graph
-has no frontier, and the averaging route places every frame the graph connects.
+has no frontier, and the averaging route places at once every frame of the part
+of the graph it solves.
 
 What the study carried was the direction half of the objective and a linear
 solve against it.  The form the objective builds sends the TRUE centres to zero
