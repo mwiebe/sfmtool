@@ -181,6 +181,36 @@ admitted as FINITE when its own widest pair of rays subtends more than the
 member's angular bound and it lands in front of every camera that sees it. The
 rest stay bearings.
 
+The averaging gives the centres up to scale, so which unit they are in says
+nothing about the scene. The first round puts them in the scene's own unit as
+soon as its points are estimated: the centres and the points are divided by the
+median distance from a placed frame to a point it sees, one reading per
+observation. Every later stage keeps that unit, so multiplying every starting
+centre by one factor gives the same member, up to rounding. The estimation and
+the resection scale with the centres and need no unit; the adjustment does. It
+damps each coordinate of a point by a multiple of that coordinate's curvature,
+or of `1e-12` px² per squared unit where the curvature is less, and the
+curvature falls as the square of the point's distance. A point whose rays fit
+best at infinity moves further off at every step, and where it meets that least
+curvature depends on the unit. The start is far from the solution and the solve
+can end at its iteration budget, and a difference there is then still in the
+poses at the end. The pose estimate behind the images the late release's passes
+resect also reads the unit, where the lengths are small.
+
+The median is over distances to points and not over distances between centres,
+because a rotation-only member can come from a camera that mostly turned in
+place, whose centres nearly all sit at one point. One misplaced centre moves few
+of the readings in a member of many frames. In a member of three to six it can
+move the median several times over, which is little against the hundreds of
+millions of units at which the least curvature acts. Where no point is finite there
+is no such distance, and the centres stay as they are: the adjustment then moves
+no centre.
+
+The unit removes the scale and not the sensitivity of the solve to its start.
+A change in the last digits of the centres, a factor of `1 + 1e-9` or any
+factor that is not a power of two, can still move a member whose solve is far
+from converged.
+
 Any frame the graduated structure can resect is then placed, rotation locked,
 and the structure re-estimated; the adjustment follows, over the member's whole
 admission on the placed frames, with the at-infinity points marked so they stay

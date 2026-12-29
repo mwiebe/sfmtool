@@ -129,6 +129,16 @@ def relax_oriented(m, rounds=ROUNDS, apply_bit=True, min_shared=None):
     rounds_out, states = [], []
     for r in range(int(rounds)):
         pts, tri = structure.triangulate_placed(m, per_frame, placed, tol)
+        if r == 0:
+            # The averaging gives the centres up to scale, and the adjustment
+            # reads the unit they are in: it damps a point's step by at least
+            # an absolute amount, which a point running away from the cameras
+            # reaches at a fixed distance.  So the state goes into the scene's
+            # own unit before the first adjustment, and stays in it.
+            unit = structure.median_range(per_frame, placed, pts)
+            if unit is not None:
+                placed = {f: c / unit for f, c in placed.items()}
+                pts = {c: p / unit for c, p in pts.items()}
         added = structure.grow_more(m, per_frame, placed, pts)
         if added:
             pts, tri = structure.triangulate_placed(m, per_frame, placed, tol)

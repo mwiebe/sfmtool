@@ -102,6 +102,27 @@ def triangulate_placed(m, per_frame, placed, tol_rad):
     return out, census
 
 
+def median_range(per_frame, placed, pts):
+    """The median distance from a placed frame to a triangulated point it sees,
+    one reading per observation, or ``None`` where there is no such reading.
+
+    It is a length the scene states, so scaling the centres and the points
+    together scales it by the same factor.  A misplaced centre moves a few of
+    the readings and the median passes over them, where a mean would follow
+    them.  It is read off the points and not off how far apart the centres
+    are, because a camera that mostly turns in place puts most of its centres
+    at one point."""
+    ranges = []
+    for f, c in placed.items():
+        seen = [pts[int(k)] for k in per_frame[f][0] if int(k) in pts]
+        if seen:
+            ranges.append(np.linalg.norm(np.stack(seen) - c, axis=1))
+    if not ranges:
+        return None
+    med = float(np.median(np.concatenate(ranges)))
+    return med if np.isfinite(med) and med > 0.0 else None
+
+
 def pruned_rows(state):
     """The member rows a cheirality prune dropped, sorted and unique.
 

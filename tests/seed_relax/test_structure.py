@@ -6,7 +6,7 @@
 import numpy as np
 import pytest
 
-from seed_relax.structure import estimate_points
+from seed_relax.structure import estimate_points, median_range
 
 FOCAL = 500.0
 
@@ -125,3 +125,26 @@ def test_the_state_the_poses_were_given_in_is_left_alone(cam):
     assert census["n_finite"] == 2
     assert not at_inf.any()
     assert pts.shape == (2, 3)
+
+
+def test_the_median_range_is_a_length_one_misplaced_centre_does_not_set():
+    # Nine frames at one place, as a camera turning in place leaves them, each
+    # seeing the same five points 8 to 12 units off, and a tenth frame.
+    points = {c: np.array([0.0, 0.0, -8.0 - c]) for c in range(5)}
+    per_frame = {f: (np.arange(6), None, None) for f in range(10)}
+    placed = {f: np.zeros(3) for f in range(9)}
+    placed[9] = np.array([1000.0, 0.0, 0.0])
+    assert median_range(per_frame, placed, points) == 10.0
+    # A power of two scales every length without rounding.
+    grown = median_range(
+        per_frame,
+        {f: 8.0 * c for f, c in placed.items()},
+        {c: 8.0 * p for c, p in points.items()},
+    )
+    assert grown == 80.0
+
+
+def test_the_median_range_is_not_stated_without_a_point():
+    per_frame = {f: (np.arange(3), None, None) for f in range(3)}
+    placed = {f: np.array([float(f), 0.0, 0.0]) for f in range(3)}
+    assert median_range(per_frame, placed, {}) is None

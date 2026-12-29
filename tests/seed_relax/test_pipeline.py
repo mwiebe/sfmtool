@@ -223,6 +223,122 @@ def test_a_loose_frame_is_placed_by_the_structure(monkeypatch):
     assert np.allclose(gap / gap.max(), 1.0, atol=1e-3)
 
 
+#: A population 150 units off, 600 times the frames' spacing, seen with 3 px of
+#: noise: part of it fits best at infinity, so the adjustment carries those
+#: points away from the cameras without end.
+RUNAWAY = _spread(40, 150.0, 5)
+
+
+def _member_with_runaways():
+    """The member with the noisy far population added to its admission."""
+    import seed_candidate_eval as EV
+
+    m = _member()
+    rng = np.random.default_rng(3)
+    n = len(RUNAWAY)
+    uv = [
+        _project(m.camera, RUNAWAY, CENTRES[f]) + rng.normal(0.0, 3.0, (n, 2))
+        for f in range(N_FRAMES)
+    ]
+    ids = m.n_cl + np.tile(np.arange(n), N_FRAMES)
+    img = np.repeat(np.arange(N_FRAMES), n)
+    return EV.Member(
+        m.idx,
+        m.model,
+        m.names,
+        m.camera,
+        m.f_eq,
+        m.rvec,
+        m.tvec,
+        m.posed,
+        np.concatenate(
+            [m.pts, RUNAWAY / np.linalg.norm(RUNAWAY, axis=1, keepdims=True)]
+        ),
+        (
+            np.concatenate([m.obs_c, ids]),
+            np.concatenate([m.obs_i, img]),
+            np.concatenate([m.obs_uv, *uv]),
+            np.concatenate([m.obs_f, img * FEATURE_STRIDE + ids]),
+        ),
+        keep=np.concatenate([m.keep_mask(), np.zeros(len(ids), bool)]),
+    )
+
+
+def _relax_from(m, monkeypatch, factor):
+    """``(out, residuals, unit, reach)`` of the relaxation with every starting
+    centre multiplied by ``factor``.
+
+    ``unit`` is the kept state's own median range, and ``reach`` how far the
+    farthest finite point of an adjustment ended, over the median distance of
+    the finite points it started from."""
+    from seed_relax import structure
+
+    stage_centres, stage_adjust = relaxation.stage_centres, structure.stage_adjust
+    reach = []
+
+    def scaled(*args, **kwargs):
+        placed, census = stage_centres(*args, **kwargs)
+        return {f: factor * c for f, c in placed.items()}, census
+
+    def measured(member, inp):
+        ba = stage_adjust(member, inp)
+        fin = ~inp["at_inf"]
+        start = np.linalg.norm(inp["points"][fin], axis=1)
+        end = np.linalg.norm(np.asarray(ba["points"])[fin], axis=1)
+        reach.append(float(end.max() / np.median(start)))
+        return ba
+
+    with monkeypatch.context() as patch:
+        patch.setattr(relaxation, "stage_centres", scaled)
+        patch.setattr(structure, "stage_adjust", measured)
+        out = relaxation.relax_oriented(m)
+    state = out["ba"]
+    rows, slot_i, slot_c = structure.state_rows(m, state)
+    rot, cen = structure.centres_of(state)
+    resid = structure.reprojection(
+        m.camera,
+        rot,
+        cen,
+        state["points"],
+        state["at_inf"],
+        m.obs_uv[rows],
+        slot_i,
+        slot_c,
+    )
+    fin = ~state["at_inf"][slot_c]
+    ranges = np.linalg.norm(state["points"][slot_c] - cen[slot_i], axis=1)[fin]
+    return out, resid, float(np.median(ranges)), max(reach)
+
+
+def test_the_scale_of_the_starting_centres_does_not_change_the_result(monkeypatch):
+    # Averaging states the centres up to scale, so a factor on all of them
+    # describes the same start.  The points that run away are what makes the
+    # unit matter to the adjustment.
+    m = _member_with_runaways()
+    want, resid, unit, reach = _relax_from(m, monkeypatch, 1.0)
+    state = want["ba"]
+    assert reach > 1e5
+    assert state["at_inf"].any() and not state["at_inf"].all()
+
+    for factor in (1e-3, 0.1, 10.0, 1e3):
+        got, got_resid, got_unit, _reach = _relax_from(m, monkeypatch, factor)
+        assert got["kept_round"] == want["kept_round"]
+        for key in ("frames", "clusters", "at_inf"):
+            np.testing.assert_array_equal(got["ba"][key], state[key])
+        # Rounding moves a residual by up to 1e-5 px here.
+        np.testing.assert_allclose(got_resid, resid, rtol=0.0, atol=1e-4)
+        np.testing.assert_allclose(
+            got["ba"]["trans"] / got_unit, state["trans"] / unit, rtol=0.0, atol=1e-5
+        )
+
+    # A power of two changes no bit of a length but its exponent, so there the
+    # agreement is exact.
+    for factor in (2.0**-10, 2.0**10):
+        got, _resid, _unit, _reach = _relax_from(m, monkeypatch, factor)
+        for key in ("quats", "trans", "points"):
+            assert got["ba"][key].tobytes() == state[key].tobytes()
+
+
 def test_the_fill_in_adds_the_finer_clusters(relaxed):
     fill = relaxed.census["fill"]
     assert fill.get("refused") is None
