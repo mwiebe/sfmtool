@@ -202,9 +202,11 @@ because a rotation-only member can come from a camera that mostly turned in
 place, whose centres nearly all sit at one point. One misplaced centre moves few
 of the readings in a member of many frames. In a member of three to six it can
 move the median several times over, which is little against the hundreds of
-millions of units at which the least curvature acts. Where no point is finite there
-is no such distance, and the centres stay as they are: the adjustment then moves
-no centre.
+millions of units at which the least curvature acts. Where no point is finite
+there is no such distance, and the centres stay in the averaging's unit. Both
+rounds' adjustments then hold directions alone, which state nothing about a
+frame's translation, so they leave every translation as it was in any unit. A
+point the fill-in then finds finite is adjusted in the averaging's unit.
 
 The unit removes the scale and not the sensitivity of the solve to its start.
 A change in the last digits of the centres, a factor of `1 + 1e-9` or any
