@@ -13,7 +13,7 @@ Amends:
 - [core/geometry/seed-candidate-evaluation.md](../core/geometry/seed-candidate-evaluation.md): a new channel beside "Exact photometric witness", which today serves rotation-only members only
 - [core/geometry/seed-drive.md](../core/geometry/seed-drive.md): the rank the drive reads
 
-Related drafts: [cell-plane-normal-precision-gate.md](cell-plane-normal-precision-gate.md) builds the frames from the cell displacements the piecewise refinement of [cluster-patch-refinement.md](../core/patch/cluster-patch-refinement.md#piecewise-refinement) stores and the normals [cell-plane-normals.md](../core/patch/cell-plane-normals.md) derives from them; [piece-gated-grid-normal.md](piece-gated-grid-normal.md) the normals in them; [two-tier-patch-density.md](two-tier-patch-density.md) the tier the score runs at and the handoff of the pick to the fine tier; [sharper-patch-bitmap.md](sharper-patch-bitmap.md) how a view is scored against a bitmap.
+Related drafts: [cell-plane-normal-precision-gate.md](cell-plane-normal-precision-gate.md) builds the frames from the cell displacements the piecewise refinement of [cluster-patch-refinement.md](../core/patch/cluster-patch-refinement.md#piecewise-refinement) stores and the normals [cell-plane-normals.md](../core/patch/cell-plane-normals.md) derives from them; [two-tier-patch-density.md](two-tier-patch-density.md) the tier the score runs at and the handoff of the pick to the fine tier; [sharper-patch-bitmap.md](sharper-patch-bitmap.md) how a view is scored against a bitmap.
 
 ## Purpose
 
