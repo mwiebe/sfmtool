@@ -106,9 +106,13 @@ reweighting is the median residual of its own half, which is the graph's own
 scale rather than a number set here.
 
 The averaging runs over the largest connected component of the graph the
-baselines describe, and every frame in that component is placed at once: no
-frame is chained onto a single neighbour, so a short baseline cannot set the
-scale of everything past it.
+baselines describe, and solves the one part of it whose relative scale the
+edges fix ([which frames are solved](translation-averaging.md#which-frames-are-solved)).
+Every frame of that part is placed at once: no frame is chained onto a single
+neighbour, so a short baseline cannot set the scale of everything past it. The
+component's other frames are LOOSE and get no centre here. They stay unplaced,
+like the frames outside the component, until the graduated structure resects
+them ([below](#graduate-and-adjust)).
 
 ### The constellation is what the form sends to zero
 
@@ -133,24 +137,23 @@ changes the along part even when it leaves the perpendicular part alone.
 
 **The null space is the constellation only when the whole of it is shared.** A
 frame whose edges do not between them fix where it sits -- one edge and no
-length for it is enough -- moves freely at no cost, so it owns a null direction
-of its own, and a constellation read off a null space containing one would put
-that frame at no distance in particular. Which frames those are is read off the
-projector onto the null space, which needs no basis: the trace of a frame's own
-three-by-three block of it is how many null dimensions are that frame moving,
-and a frame owning more than half of one is not part of a constellation. So the
-null space states the centres only when it is one dimension no frame owns half
-of; otherwise the centres are the range solution, which leaves a loose frame
-where the measurement leaves it rather than at a distance nothing measured.
+length for it is enough -- moves freely at no cost, and a constellation read off
+a null space containing that motion would put the frame at no distance in
+particular. Such a frame is outside the part that is solved, which is chosen
+from the graph before any arithmetic on the directions, so it cannot change the
+centres of the others. A part whose own null space holds more than its scale has
+no solution ([the answer is the null
+space](translation-averaging.md#the-answer-is-the-null-space)), and then no
+frame is placed.
 
-Every member records what its own form said: the largest eigenvalue, the two
-smallest as fractions of it, their ratio, how many directions were left free,
-how many frames were loose and whether the centres were read off the null space
--- once for the directions alone and once with the lengths in -- beside how
-many edges stated a length at all. A graph that states no length and still
-leaves a direction free does not determine the constellation, and its frames
-are left unplaced with that reason recorded rather than placed at a spacing the
-solve's own arithmetic chose.
+The relaxation's census holds what each member's own form said: the largest
+eigenvalue, the two smallest as fractions of it, their ratio, how many
+directions were left free, which frames were loose and whether the centres were
+read off the null space -- once for the directions alone and once with the
+lengths in -- beside how many edges stated a length at all. The counts and
+medians over the edges are over those between placed frames. A graph with no
+solution refuses the member, and its reason in the census says whether a
+direction was left free with no length stated.
 
 ## Fix the orientation
 

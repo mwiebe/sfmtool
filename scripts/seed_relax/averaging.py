@@ -93,8 +93,14 @@ def centres_by_averaging(
     and ``length_weights`` how far each is trusted; an edge missing from either
     states no length and constrains only the direction.  ``irls_rounds`` of
     ``None`` takes the kernel's own count.  Returns ``(centres (n, 3),
-    per-edge lambda, per-edge residual, reading)``, the first three ``None``
-    where the graph states no baseline at all."""
+    per-edge lambda, per-edge residual, reading)``.
+
+    The kernel solves the one part of the graph whose relative scale the edges
+    fix.  The frames outside it are the reading's ``loose_frames``, as
+    positions in ``frames``: their centres, and the lambda and residual of
+    every edge to one of them, are NaN.  The first three are ``None`` where no
+    part is solved: the graph has none, or its edges leave more free in it
+    than its scale."""
     average, _reading = _kernel()
     keys, edges, d, w, ell, aw = _arrays(frames, dirs, weights, lengths, length_weights)
     kw = {} if irls_rounds is None else {"rounds": int(irls_rounds)}

@@ -12,7 +12,7 @@ import types
 import numpy as np
 import pytest
 
-from seed_relax import Options, evict, pipeline, release
+from seed_relax import Options, evict, graph, pipeline, relaxation, release
 
 F = 500.0
 WIDTH, HEIGHT = 640, 480
@@ -196,6 +196,31 @@ def test_the_centres_recover_the_arc(relaxed):
         return d / d.max()
 
     assert np.allclose(ratios(cen), ratios(truth), atol=1e-3)
+
+
+def test_a_loose_frame_is_placed_by_the_structure(monkeypatch):
+    # The last frame keeps one edge and no depths of it, so nothing in the
+    # graph says how far along that edge it is.  The points the other frames
+    # triangulate do.
+    from seed_relax.structure import centres_of
+
+    last = N_FRAMES - 1
+    stage_pairs = graph.stage_pairs
+
+    def one_edge_to_the_last(*args, **kwargs):
+        dirs, quality, depths = stage_pairs(*args, **kwargs)
+        for k in [k for k in dirs if last in k and k != (0, last)]:
+            del dirs[k], quality[k]
+        return dirs, quality, {k: v for k, v in depths.items() if last not in k}
+
+    monkeypatch.setattr(graph, "stage_pairs", one_edge_to_the_last)
+    out = relaxation.relax_oriented(_member())
+    assert out["census"]["centres"]["loose_frames"] == [last]
+    assert out["rounds"][0]["n_frames_added"] == 1
+    assert out["ba"]["frames"].tolist() == list(range(N_FRAMES))
+    _rot, cen = centres_of(out["ba"])
+    gap = np.linalg.norm(cen[1:] - cen[:-1], axis=1)
+    assert np.allclose(gap / gap.max(), 1.0, atol=1e-3)
 
 
 def test_the_fill_in_adds_the_finer_clusters(relaxed):

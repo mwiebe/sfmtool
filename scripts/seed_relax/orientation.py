@@ -48,6 +48,10 @@ def angw_bit(m, per_frame, placed, tol):
     rays, point_of_ray, frame_of_ray = [], [], []
     for f in frames:
         cl, local, _rows = per_frame[f]
+        # A pixel the camera model refuses has no ray, and the reading takes
+        # unit rays alone.
+        seen = np.isfinite(local).all(axis=1)
+        cl, local = cl[seen], local[seen]
         # The rays are emitted frame by frame in this order, so a cluster is
         # first seen from the lowest-numbered frame that saw it and its own
         # rays stay in frame order -- the grouping the vote reads.

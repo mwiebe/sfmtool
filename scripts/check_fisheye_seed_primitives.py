@@ -16,7 +16,7 @@ normalization or a z > 0 cheirality test that silently discards the periphery
 of a >180-degree capture.
 
 Phase 3a replaced the hand-carried ``SIMPLE_RADIAL_FISHEYE`` with ``k1 = 0``
-convention with the native ``EQUIDISTANT_FISHEYE`` model.  One cross-check
+convention with the native ``SIMPLE_FISHEYE`` model.  One cross-check
 below asserts the two representations still project identically in both
 directions, so the switch is a change of representation and not of geometry.
 
@@ -75,7 +75,7 @@ def check(ok, label, detail=""):
 
 
 def check_model_equivalence():
-    """The Phase-3a cross-check: EQUIDISTANT_FISHEYE and the pre-3a convention
+    """The Phase-3a cross-check: SIMPLE_FISHEYE and the pre-3a convention
     (SIMPLE_RADIAL_FISHEYE with k1 = 0) parameterize the SAME map.
 
     Both directions, over a theta sweep that straddles 90 degrees.  They agree
@@ -95,7 +95,7 @@ def check_model_equivalence():
         "principal_point_y": h / 2.0,
     }
     native = CameraIntrinsics.from_dict(
-        {"model": "EQUIDISTANT_FISHEYE", "width": w, "height": h, "parameters": base}
+        {"model": "SIMPLE_FISHEYE", "width": w, "height": h, "parameters": base}
     )
     legacy = CameraIntrinsics.from_dict(
         {
@@ -166,7 +166,7 @@ def check_zero_knot_identity():
     )
     for chart, spline, base, focal in (
         ("perspective", "SFMTOOL_PINHOLE", "SIMPLE_PINHOLE", F_PIN),
-        ("fisheye", "SFMTOOL_FISHEYE", "EQUIDISTANT_FISHEYE", F_EQUI),
+        ("fisheye", "SFMTOOL_FISHEYE", "SIMPLE_FISHEYE", F_EQUI),
     ):
         B.set_camera_context(spline, focal)
         got = B.make_cam(focal)
@@ -657,7 +657,7 @@ def run_release_suite():
     Three things, on the same planted equidistant scene: the FOV-derived scan
     grid is the band the focal vote itself scans; the scripts' free-focal BA
     recovers a PERTURBED focal (the kernel's ``opt_f`` now admits
-    EQUIDISTANT_FISHEYE, and its analytic focal column is exact for the map);
+    SIMPLE_FISHEYE, and its analytic focal column is exact for the map);
     and the same solve with ``opt_f = False`` returns the input focal
     untouched, so the release is what moves it and not the adjustment's passes."""
     print("\nPhase 3b — equidistant focal scan and release")
@@ -1021,7 +1021,7 @@ def run_bspline_context_suite():
 
     Mirrors the Phase-3a representation cross-check for a context carrying
     explicit coefficient slots: eight ZERO coefficients parameterize the SAME
-    map as EQUIDISTANT_FISHEYE (allocating slots moves nothing), a bent spline
+    map as SIMPLE_FISHEYE (allocating slots moves nothing), a bent spline
     still inverts past 90 degrees, and the context plumbing (``make_cam``,
     ``fisheye_stage1``, ``focal_floor``) reads the
     installed lens rather than falling through a default arm.  The model's own
@@ -1053,7 +1053,7 @@ def run_bspline_context_suite():
 
     equi = CameraIntrinsics.from_dict(
         {
-            "model": "EQUIDISTANT_FISHEYE",
+            "model": "SIMPLE_FISHEYE",
             "width": w,
             "height": h,
             "parameters": {

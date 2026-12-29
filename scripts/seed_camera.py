@@ -110,7 +110,7 @@ _CAM_WH = None
 # equidistant verdict.  It starts at ZERO KNOTS, and a zero-knot spline is its
 # chart's base map bit for bit — projection, inverse and pixel Jacobian alike —
 # so the seed's arithmetic is exactly what it was under SIMPLE_PINHOLE and
-# EQUIDISTANT_FISHEYE.  What it buys is that a lens is no longer a MODEL the run
+# SIMPLE_FISHEYE.  What it buys is that a lens is no longer a MODEL the run
 # has to be promoted onto part-way through: the lens rungs grow coefficients on
 # the model the capture has carried all along, and every artifact records the
 # camera it was actually solved under.

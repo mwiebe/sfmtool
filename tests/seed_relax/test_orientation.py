@@ -55,3 +55,17 @@ def test_the_reading_is_exactly_antisymmetric_under_reflection():
     assert down["angw"] == -up["angw"]
     assert down["obs_front"] == up["obs_total"] - up["obs_front"]
     assert down["margin_frac"] == up["margin_frac"]
+
+
+def test_a_pixel_with_no_ray_has_no_vote():
+    # A camera model refuses a pixel outside its domain, and its ray is NaN.
+    m, per_frame, placed = _constellation()
+    cl, rays, rows = per_frame[2]
+    without = dict(per_frame)
+    without[2] = (cl[1:], rays[1:], rows[1:])
+    refused = rays.copy()
+    refused[0] = np.nan
+    per_frame[2] = (cl, refused, rows)
+    got = angw_bit(m, per_frame, placed, TOL)
+    assert got == angw_bit(m, without, placed, TOL)
+    assert got["obs_total"] == N_FRAMES * len(cl) - 1

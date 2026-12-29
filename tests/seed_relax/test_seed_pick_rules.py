@@ -1,17 +1,19 @@
 # Copyright The SfM Tool Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""The seed's qualification rule and the rotation core's resection retry floor.
+"""The seed's qualification rule, the rotation core's resection retry floor and
+the reading of the camera-model verdict.
 
-Both live in `scripts/exp_fast_seed.py` (specs/core/geometry/seed-hypothesis-loop.md
-§ "Rank" and specs/core/geometry/rotation-locked-resection.md § "Callers").
+All live in `scripts/exp_fast_seed.py` (specs/core/geometry/seed-hypothesis-loop.md
+§ "Rank", specs/core/geometry/rotation-locked-resection.md § "Callers" and
+specs/core/geometry/estimate-intrinsics.md).
 """
 
 import numpy as np
 import pytest
 
 import exp_fast_seed as FS
-from sfmtool.geometry import CameraIntrinsics
+from sfmtool.geometry import CameraIntrinsics, focal_vote
 
 
 def _res(**over):
@@ -45,6 +47,41 @@ def test_a_blocking_flag_disqualifies(flag):
 
 def test_narrow_reach_and_low_consensus_do_not_block():
     assert FS.qualifies(_res(reach=0.05, flags=["narrow_reach", "low_consensus"]))
+
+
+def _escalated(winner, confirmed):
+    """An escalated estimate whose column ``winner`` won, over a vote of two
+    observations, so the columns carry the names the kernel gives them."""
+    vote = focal_vote(
+        np.array([0, 2], np.uint32),
+        np.array([0, 1], np.uint32),
+        np.array([[100.0, 200.0], [110.0, 210.0]]),
+        640,
+        480,
+        columns=["pinhole", "equidistant"],
+    )
+    vote["columns"][1].update(n_informative=40, n_informative_rotation=9)
+    return {
+        "vote": vote,
+        "camera_model": vote["columns"][winner]["camera_model"],
+        "confirmed": confirmed,
+        "focal_px": 138.0,
+    }
+
+
+def test_a_confirmed_fisheye_verdict_is_read():
+    out = {"escalation": ["thin_pool"]}
+    FS._fill_verdict(out, _escalated(1, True))
+    assert out["fisheye"]["focal_px"] == 138.0
+    assert out["fisheye"]["mass_equidistant"] == 40
+    assert out["fisheye"]["mass_rotation"] == 9
+
+
+@pytest.mark.parametrize("winner, confirmed", [(0, None), (1, False)])
+def test_a_pinhole_or_unconfirmed_verdict_is_not_a_fisheye(winner, confirmed):
+    out = {"escalation": ["thin_pool"]}
+    FS._fill_verdict(out, _escalated(winner, confirmed))
+    assert "fisheye" not in out
 
 
 @pytest.mark.parametrize(

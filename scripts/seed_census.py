@@ -127,7 +127,8 @@ def census_report(data, posed, R, C, f, camera=None):
 # divides by rz and whose domain test is exactly the canonical depth.
 _RAY_PATH_MODELS = frozenset(
     {
-        "EQUIDISTANT_FISHEYE",
+        "SIMPLE_FISHEYE",
+        "FISHEYE",
         "SFMTOOL_FISHEYE",
         "SIMPLE_RADIAL_FISHEYE",
         "RADIAL_FISHEYE",

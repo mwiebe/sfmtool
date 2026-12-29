@@ -162,7 +162,7 @@ def main():
     if cam is None:
         sys.exit(f"{path.name}: no consensus focal, so no camera to probe with")
     f = cam.focal_lengths[0]
-    chart = "equidistant" if cam.model == "EQUIDISTANT_FISHEYE" else "pinhole"
+    chart = "equidistant" if cam.model == "SIMPLE_FISHEYE" else "pinhole"
     vote = est["screening_vote"] or est["vote"]
     print(
         f"intrinsics: {chart} f={f:.1f} px (vote {vote['focal_px']:.1f} over "

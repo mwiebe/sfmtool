@@ -8,9 +8,10 @@ dropped, over `relax.stage_centres` (120-142, the averaging route alone).  The
 growth route the study reported beside it is not carried: it stalls wherever
 the graph has no frontier.
 
-Every frame the baseline graph connects is placed at once, so no frame is
-chained onto a single neighbour and a short baseline cannot set the scale of
-everything past it.
+Every frame whose place the baselines and their lengths fix is placed at once,
+so no frame is chained onto a single neighbour and a short baseline cannot set
+the scale of everything past it.  A frame they do not fix is left unplaced, and
+the structure the placed frames triangulate places it by resection.
 """
 
 from __future__ import annotations
@@ -32,7 +33,14 @@ def stage_centres(m, per_frame, dirs, quality, tol, depths=None):
     since a component the rest of the graph does not reach carries its own
     unrelated gauge.  The component's own two-view depths are fitted into one
     relative length per edge first, because the directions alone leave a
-    straight camera path's spacing undetermined."""
+    straight camera path's spacing undetermined.
+
+    Returns ``(placed, census)``.  ``placed`` holds a centre for each frame of
+    the part of the component the averaging solved.  The component's other
+    frames are absent from it, and the census lists them under
+    ``loose_frames``, as the member's own frame ids; the readings per edge are
+    taken over the edges between placed frames.  ``placed`` is empty where the
+    averaging solved nothing, with the reason in the census."""
     del m, tol
     frames = graph.largest_component(sorted(per_frame), dirs)
     inside = set(frames)
@@ -50,6 +58,8 @@ def stage_centres(m, per_frame, dirs, quality, tol, depths=None):
     census = dict(read)
     for k, v in averaging.direction_reading(frames, keep, edge_w).items():
         census[f"dir_{k}"] = v
+    for k in ("loose_frames", "dir_loose_frames"):
+        census[k] = [int(frames[i]) for i in census[k]]
     census["n_edges"] = len(keep)
     census["length_tied_med"] = float(np.median(tied)) if len(tied) else 0.0
     finite = np.isfinite(spread)
@@ -57,22 +67,25 @@ def stage_centres(m, per_frame, dirs, quality, tol, depths=None):
         float(np.median(spread[finite])) if finite.any() else None
     )
     if cen is None:
-        census["reason"] = "averaging did not solve"
+        census["reason"] = (
+            "spacing undetermined and no length stated"
+            if census["n_free"] and not census["n_lengths"]
+            else "averaging did not solve"
+        )
         return {}, census
-    # A graph that states no length and whose form has more than one null
-    # direction does not determine the constellation at all: the spacing would
-    # be the solve's own arithmetic.  It is reported, not invented.
-    if census["n_free"] and not census["n_lengths"]:
-        census["reason"] = "spacing undetermined and no length stated"
-        return {}, census
-    placed = {f: cen[k] for k, f in enumerate(frames)}
-    neg = sum(1 for v in lam.values() if v <= 0)
+    loose = set(census["loose_frames"])
+    placed = {f: cen[k] for k, f in enumerate(frames) if f not in loose}
+    # An edge to a loose frame has no length along its direction and no
+    # residual.
+    solved = [k for k in keys if k[0] in placed and k[1] in placed]
+    neg = sum(1 for k in solved if lam[k] <= 0)
     census.update(
         {
+            "n_edges_solved": len(solved),
             "n_neg_lambda": neg,
-            "neg_lambda_frac": neg / max(1, len(keep)),
-            "edge_res_med": float(np.median(list(res.values()))),
-            "lam_med": float(np.median(list(lam.values()))),
+            "neg_lambda_frac": neg / len(solved),
+            "edge_res_med": float(np.median([res[k] for k in solved])),
+            "lam_med": float(np.median([lam[k] for k in solved])),
         }
     )
     return placed, census

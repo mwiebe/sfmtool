@@ -65,7 +65,8 @@ RELEASE_CHART = "fisheye"
 #: arbitrary stored camera lives on -- including the base models the seed no
 #: longer builds but old releases still carry.
 FISHEYE_MODELS = {
-    "EQUIDISTANT_FISHEYE",
+    "SIMPLE_FISHEYE",
+    "FISHEYE",
     "SFMTOOL_FISHEYE",
     "SIMPLE_RADIAL_FISHEYE",
     "OPENCV_FISHEYE",

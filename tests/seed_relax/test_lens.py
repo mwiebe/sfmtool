@@ -44,9 +44,9 @@ def _spline_cam(model, focal=F_TRUE, coeffs=(), d_max=1.2):
 
 
 # The seed no longer builds these, but releases written before it carried a
-# spline still stamp them, and rung 2 reads those off disk -- so `promote` has
+# spline still read as them, and rung 2 reads those off disk -- so `promote` has
 # to go on turning one into its chart's spline model without moving the map.
-@pytest.mark.parametrize("model", ["SIMPLE_PINHOLE", "EQUIDISTANT_FISHEYE"])
+@pytest.mark.parametrize("model", ["SIMPLE_PINHOLE", "SIMPLE_FISHEYE"])
 def test_a_zero_spline_is_the_base_map(model):
     base = _cam(model)
     got = lens.promote(base, lens.base_focal(base), np.zeros(2), 1.2)
@@ -105,7 +105,7 @@ def test_a_zero_knot_camera_reports_no_fitted_domain(model):
 
 
 def test_a_two_knot_map_is_reproduced_on_four_knots():
-    base = _cam("EQUIDISTANT_FISHEYE")
+    base = _cam("SIMPLE_FISHEYE")
     d_max = 1.2
     thetas = lens.sample_thetas(1.0)
     shaped = lens.promote(base, F_TRUE, np.array([0.01, -0.02]), d_max)
@@ -138,7 +138,7 @@ def _bearing_member(base_focal_px):
     import seed_candidate_eval as EV
 
     n_frames, n_pts = 8, 60
-    truth = _cam("EQUIDISTANT_FISHEYE", focal=F_TRUE)
+    truth = _cam("SIMPLE_FISHEYE", focal=F_TRUE)
     # Frames sweeping about the vertical, points spread over the field.
     angles = np.linspace(-0.35, 0.35, n_frames)
     rots = np.stack(
@@ -174,7 +174,7 @@ def _bearing_member(base_focal_px):
             0,
             "rotation_only",
             [f"img/{f:03d}.jpg" for f in range(n_frames)],
-            _cam("EQUIDISTANT_FISHEYE", focal=base_focal_px),
+            _cam("SIMPLE_FISHEYE", focal=base_focal_px),
             float(base_focal_px),
             quat.rotvecs_from_rots(rots),
             np.zeros((n_frames, 3)),
@@ -223,7 +223,7 @@ def test_a_member_with_no_field_refuses():
     [
         # What members carry now, and what old releases still carry.
         ("SFMTOOL_FISHEYE", "SFMTOOL_PINHOLE"),
-        ("EQUIDISTANT_FISHEYE", "SIMPLE_PINHOLE"),
+        ("SIMPLE_FISHEYE", "SIMPLE_PINHOLE"),
     ],
 )
 def test_the_gate_reads_the_base_chart(fisheye, pinhole):

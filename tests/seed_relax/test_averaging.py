@@ -6,6 +6,7 @@
 import numpy as np
 
 from seed_relax.averaging import centres_by_averaging, direction_reading
+from seed_relax.relaxation import stage_centres
 
 TRUE_CENTRES = np.array(
     [
@@ -116,14 +117,15 @@ def test_a_colinear_graph_does_not_state_its_own_spacing():
     frames = list(range(len(COLINEAR)))
     pairs = _all_pairs(len(COLINEAR))
     dirs, weights = _edges(COLINEAR, pairs, jitter=0.0)
-    cen, _lam, _res, read = centres_by_averaging(frames, dirs, weights)
+    cen, lam, res, read = centres_by_averaging(frames, dirs, weights)
     # One null direction per free spacing: six frames on a line have five gaps,
     # one of which the scale gauge fixes, so four are free on top of the
     # constellation's own direction.
     assert read["n_free"] == len(COLINEAR) - 2
     assert read["n_lengths"] == 0
-    # And what comes back is not the spacing the frames have.
-    assert not np.allclose(_spacing(cen), 1.0, atol=1e-3)
+    # So no centre is stated, and every frame is loose.
+    assert cen is None and lam is None and res is None
+    assert read["loose_frames"] == frames
 
 
 def test_the_pairs_own_lengths_resolve_the_colinear_spacing():
@@ -137,26 +139,58 @@ def test_the_pairs_own_lengths_resolve_the_colinear_spacing():
     assert np.allclose(_spacing(cen), 1.0, atol=1e-6)
 
 
-def test_a_frame_on_one_lengthless_edge_stays_where_the_graph_left_it():
+def test_a_frame_on_one_lengthless_edge_is_loose():
     # Frame 8 hangs off frame 0 by a single edge and states no length for it,
-    # so nothing says how far along that edge it sits.  Its own freedom sends
-    # the objective to zero at any distance, and reading the centres off that
-    # null direction would send it to one nobody measured.
+    # so nothing says how far along that edge it sits.
     cen8 = np.vstack([TRUE_CENTRES, TRUE_CENTRES[0] + np.array([0.0, 2.0, 0.0])])
     pairs = _all_pairs(len(TRUE_CENTRES)) + [(0, 8)]
     dirs, weights = _edges(cen8, pairs, jitter=0.0)
     ell = _lengths(cen8, pairs)
     ell.pop((0, 8))
     length_w = {k: weights[k] for k in ell}
-    cen, _l, _r, read = centres_by_averaging(
+    cen, lam, res, read = centres_by_averaging(
         list(range(9)), dirs, weights, ell, length_w
     )
-    assert read["n_loose"] == 1
-    assert not read["read_off_null"]
-    reach = np.linalg.norm(cen, axis=1)
-    assert float(reach.max()) < 10.0 * float(np.median(reach))
-    # The eight frames the graph does determine are still where they belong.
-    assert float(np.abs(_shape(cen[:8]) - _shape(TRUE_CENTRES)).max()) < 1e-3
+    assert read["loose_frames"] == [8]
+    assert np.isnan(cen[8]).all()
+    assert [k for k, v in lam.items() if np.isnan(v)] == [(0, 8)]
+    assert [k for k, v in res.items() if np.isnan(v)] == [(0, 8)]
+    # The eight frames the graph does determine are where they belong.
+    assert float(np.abs(_shape(cen[:8]) - _shape(TRUE_CENTRES)).max()) < 1e-9
+
+
+def _stage_centres(centres, pairs, first_frame):
+    """`stage_centres` over exact directions with no depths, the frames
+    numbered from ``first_frame``."""
+    dirs, quality = _edges(centres, pairs, jitter=0.0)
+    named = {(i + first_frame, j + first_frame): d for (i, j), d in dirs.items()}
+    weight = {(i + first_frame, j + first_frame): w for (i, j), w in quality.items()}
+    per_frame = {f + first_frame: None for f in range(len(centres))}
+    return stage_centres(None, per_frame, named, weight, None)
+
+
+def test_a_loose_frame_is_left_out_of_the_placed_centres():
+    # Frame 8 of the constellation hangs off frame 0 by one edge.  The frames
+    # are numbered from 10, so a position in the graph is no frame id.
+    cen8 = np.vstack([TRUE_CENTRES, TRUE_CENTRES[0] + np.array([0.0, 2.0, 0.0])])
+    pairs = _all_pairs(len(TRUE_CENTRES))
+    placed, census = _stage_centres(cen8, pairs + [(0, 8)], 10)
+    assert sorted(placed) == list(range(10, 18))
+    assert np.isfinite(np.stack(list(placed.values()))).all()
+    assert census["loose_frames"] == census["dir_loose_frames"] == [18]
+    # The readings per edge are those of the edges between placed frames.
+    assert census["n_edges"] == len(pairs) + 1
+    assert census["n_edges_solved"] == len(pairs)
+    alone = _stage_centres(TRUE_CENTRES, pairs, 10)[1]
+    for k in ("neg_lambda_frac", "edge_res_med", "lam_med"):
+        assert census[k] == alone[k]
+
+
+def test_a_graph_with_no_solution_places_no_frame():
+    placed, census = _stage_centres(COLINEAR, _all_pairs(len(COLINEAR)), 10)
+    assert placed == {}
+    assert census["reason"] == "spacing undetermined and no length stated"
+    assert census["loose_frames"] == list(range(10, 16))
 
 
 def test_the_directions_own_reading_is_recorded_before_the_lengths():

@@ -181,7 +181,7 @@ PROBE_GATE_REL = 0.5
 # the kernel; this script reads the decision rather than restating it.
 #
 # VERDICT CONFIRMATION.  The arbitration's bare verdict is NOT trustworthy on
-# its own: run unconditionally it returns EquidistantFisheye on three
+# its own: run unconditionally it returns SimpleFisheye on three
 # rectilinear fleet captures (BadlandPanorama, 20240614_224244438,
 # MossyRailing), and its certified-mass margin (1.08x-3.60x on those three)
 # overlaps a true fisheye capture's (OmniTemple1, 1.46x), so no margin cut
@@ -1261,7 +1261,7 @@ def _fill_verdict(out, est):
     # only in the table, so they are read there.
     two = est["vote"]
     cols = {c["camera_model"]: c for c in two["columns"]}
-    ph, eq = cols.get("Pinhole", {}), cols.get("EquidistantFisheye", {})
+    ph, eq = cols.get("Pinhole", {}), cols.get("SimpleFisheye", {})
     m_p, m_e = int(ph.get("n_informative", 0)), int(eq.get("n_informative", 0))
     m_epi = int(eq.get("n_informative_epipolar", 0))
     m_rot = int(eq.get("n_informative_rotation", 0))
@@ -1277,7 +1277,7 @@ def _fill_verdict(out, est):
         f"{eq.get('n_pool', 0)} votes at log-focal IQR "
         f"{float(eq.get('pool_spread') or 0.0):.4f}"
     )
-    if est["camera_model"] != "EquidistantFisheye":
+    if est["camera_model"] != "SimpleFisheye":
         return
     if est["confirmed"] is not True:
         # Verdict NOT corroborated by the rotation cell — the false-positive
@@ -1320,7 +1320,7 @@ def route_camera_model(vote):
     """Route on a confirmed equidistant verdict — the one place the intrinsics
     estimate becomes capture state.
 
-    A CONFIRMED EquidistantFisheye verdict ROUTES: it installs the
+    A CONFIRMED SimpleFisheye verdict ROUTES: it installs the
     equidistant camera context, so stage 1 and the finalization solve the map
     the capture actually obeys instead of a pinhole approximation of it, and
     it swaps ``vote``'s parallax diagnostics to the winning column's.  No
