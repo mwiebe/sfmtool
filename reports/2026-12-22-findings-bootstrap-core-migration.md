@@ -72,3 +72,5 @@ and the plain solve.
 - Proposed fix: format the two files, and decide whether the tasks should cover `scripts/`.
 - Effort: small.
 - Risk: none.
+
+> _Status (2026-12-29): **Partially done**: both files are formatted, along with `scripts/exp_seed_rung2.py` and `scripts/seed_census.py`. Whether the `fmt` and `check` tasks should cover `scripts/` is still open. Branch `bootstrap-core-migration`._

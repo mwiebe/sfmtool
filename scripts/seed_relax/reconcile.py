@@ -466,7 +466,9 @@ def reconcile_points(mx, cam, state, refine_radius, tol_rad, f_eq, trace=None):
     r_px = evict.feature_radius(np.asarray(mx.obs_shape, float)[rows], refine_radius)
     gid = detection_groups(slot_i, uv)
     pair_a, pair_b = near_rows(slot_i, slot_c, uv, r_px, refine_radius)
-    tangle, n_tangles, shared = tangle_components(slot_c, gid, pair_a, pair_b, len(clusters))
+    tangle, n_tangles, shared = tangle_components(
+        slot_c, gid, pair_a, pair_b, len(clusters)
+    )
     census.update(
         {
             "n_detections": int(gid.max() + 1),

@@ -100,7 +100,7 @@ def census_score(data, posed, R, C, f, camera=None):
     fallback for older builds and stays as the parity reference."""
     try:
         return _census_score_native(data, posed, R, C, f, camera)
-    except (ImportError, AttributeError):
+    except ImportError, AttributeError:
         return _census_score_py(data, posed, R, C, f, camera)
 
 

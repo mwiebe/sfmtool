@@ -327,7 +327,7 @@ def _num(value):
         return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return out if math.isfinite(out) else None
 
