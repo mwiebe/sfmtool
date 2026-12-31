@@ -79,8 +79,8 @@ class Options:
     chart.  ``stop_before_fill`` skips the fill-in, the single-measurement
     reconciliation and the hand-over, so the member keeps its own admission
     and goes straight to the late release, the re-estimate, the final
-    adjustment and the depths;
-    the covisibility cover (``seed_cover``) relaxes its members this way."""
+    adjustment and the depths; the covisibility cover (``seed_cover``) relaxes
+    its members this way."""
 
     ring_cap: int = 0
     knots_fisheye: int = DEFAULT_KNOTS_FISHEYE

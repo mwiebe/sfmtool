@@ -13,9 +13,9 @@ nothing and every stage runs exactly as it ships.
 ``bundle_adjust`` is the native adjustment behind that same clock.  The chain
 adjusts in five places (the lens on the bearings, the relaxation's own
 adjustment, the held adjustments of the fill-in and the hand-over, the late
-release, and the final adjustment), so which stage is expensive does not by itself say whether the
-adjustment is the expense: every one of them imports the adjustment from here,
-and it accumulates under one name across all of them.
+release, and the final adjustment), so which stage is expensive does not by
+itself say whether the adjustment is the expense: every one of them imports the
+adjustment from here, and it accumulates under one name across all of them.
 """
 
 from __future__ import annotations

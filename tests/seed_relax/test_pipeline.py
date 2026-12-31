@@ -379,20 +379,30 @@ def test_every_point_is_re_estimated_at_the_end(relaxed):
 
 
 def test_the_member_ships_the_final_adjustment(monkeypatch):
-    from seed_relax import depth
+    from seed_relax import depth, final_adjust
 
-    read = []
+    adjusted, read = [], []
+    adjust_stage = final_adjust.final_adjust_stage
     depth_stage = depth.depth_stage
+
+    def adjusting(mx, cam, state, *args):
+        out = adjust_stage(mx, cam, state, *args)
+        adjusted.append((state, out[0]))
+        return out
 
     def reading(mx, cam, state, *args):
         read.append(state)
         return depth_stage(mx, cam, state, *args)
 
+    monkeypatch.setattr(final_adjust, "final_adjust_stage", adjusting)
     monkeypatch.setattr(depth, "depth_stage", reading)
     got = pipeline.run_member(_member(0.5), _source(), Options())
     final = got.census["final_adjust"]
     assert final["n_passes"] >= 3
     # The depths are read at the adjusted state, and the poses are its own.
+    [(given, new)] = adjusted
+    assert read[0] is new
+    assert np.abs(new["quats"] - given["quats"]).max() > 1e-6
     for key in ("quats", "trans"):
         np.testing.assert_array_equal(got.state[key], read[0][key])
     finite = ~got.state["at_inf"]

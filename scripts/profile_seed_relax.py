@@ -7,10 +7,11 @@ The relaxation runs ten stages on a member and its source selection handle
 (`scripts/seed_relax/pipeline.py`): gate, relax, fill in, reconcile, hand over,
 release, re-estimate, adjust in passes, state the depths, report.  This harness
 runs that chain once on a member restored from a study sidecar and reports a
-wall-clock table: the ten stages, and inside each the pieces it is made of -- the fill-in's join, ring assignment,
-point estimation and held adjustment; the reconciliation's tangle building,
-union solves and drop-one resolve; the hand-over's containment rule,
-two-observation sweep and its own held adjustment.  Both the reconciliation and
+wall-clock table: the ten stages, and inside each the pieces it is made of --
+the fill-in's join, ring assignment, point estimation and held adjustment; the
+reconciliation's tangle building, union solves and drop-one resolve; the
+hand-over's containment rule, two-observation sweep and its own held
+adjustment.  Both the reconciliation and
 the hand-over read their candidate pairs from the same keypoint-reach kernel,
 which is timed under each of them separately.
 
