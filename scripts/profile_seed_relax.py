@@ -3,11 +3,11 @@
 
 """Where the seed relaxation spends its time, on one stored member.
 
-The relaxation runs eight stages on a member and its source selection handle
+The relaxation runs ten stages on a member and its source selection handle
 (`scripts/seed_relax/pipeline.py`): gate, relax, fill in, reconcile, hand over,
-release, re-estimate, report.  This harness runs that chain once on a member
-restored from a study sidecar and reports a wall-clock table: the eight stages,
-and inside each the pieces it is made of -- the fill-in's join, ring assignment,
+release, re-estimate, adjust in passes, state the depths, report.  This harness
+runs that chain once on a member restored from a study sidecar and reports a
+wall-clock table: the ten stages, and inside each the pieces it is made of -- the fill-in's join, ring assignment,
 point estimation and held adjustment; the reconciliation's tangle building,
 union solves and drop-one resolve; the hand-over's containment rule,
 two-observation sweep and its own held adjustment.  Both the reconciliation and
@@ -175,7 +175,9 @@ STAGES = [
     ("reconcile", "reconcile_stage", "stage 4 reconcile"),
     ("evict", "evict_stage", "stage 5 hand-over"),
     ("lens", "release_at_knots", "stage 6 late lens release"),
-    ("report", "runaway_report", "stage 8 runaway report"),
+    ("final_adjust", "final_adjust_stage", "stage 8 final adjustment"),
+    ("depth", "depth_stage", "stage 9 depth reading"),
+    ("report", "runaway_report", "stage 10 runaway report"),
 ]
 
 #: The keypoint-reach kernel, timed where `seed_relax.pairs` looks it up.
@@ -224,8 +226,10 @@ ROWS = [
     ("structure.state_rows (final)", 1),
     ("structure.estimate_points (final)", 1),
     ("structure.reprojection (final)", 1),
-    ("stage 8 runaway report", 0),
-    # A ninth stage is wrapped here as soon as the chain grows one.
+    ("stage 8 final adjustment", 0),
+    ("stage 8 final adjustment :: fill.adjust_held", 1),
+    ("stage 9 depth reading", 0),
+    ("stage 10 runaway report", 0),
     ("run_member", 0),
 ]
 
@@ -235,8 +239,10 @@ def instrument(clock):
     import seed_relax
     from seed_relax import (
         averaging,
+        depth,
         evict,
         fill,
+        final_adjust,
         graph,
         lens,
         orientation,
@@ -250,8 +256,10 @@ def instrument(clock):
 
     mods = {
         "averaging": averaging,
+        "depth": depth,
         "evict": evict,
         "fill": fill,
+        "final_adjust": final_adjust,
         "graph": graph,
         "lens": lens,
         "orientation": orientation,

@@ -200,6 +200,7 @@ def relaxation_block(result):
         "evict": _evict(c.get("evict")),
         "late_release": c.get("late_release"),
         "retri": c.get("retri"),
+        "final_adjust": c.get("final_adjust"),
         "depth": _depth(c.get("depth")),
         "runaway": {**(c.get("runaway") or {}), "frames": result.runaway_frames},
     }
@@ -262,6 +263,21 @@ def _evict(e):
         "reproj_med_px": e.get("ba_reproj_med_px"),
         "bands": e.get("bands"),
     }
+
+
+def _final_adjust_option(a):
+    """The final adjustment in one metadata string, where it was kept.
+
+    ``None`` where it was refused: the manifest is where the refusal is
+    recorded."""
+    if not a or a.get("refused"):
+        return None
+    return (
+        f"{a.get('end')} after {a.get('n_passes')} passes, "
+        f"{a.get('n_obs_set_aside')}/{a.get('n_obs')} obs and "
+        f"{a.get('n_points_set_aside')}/{a.get('n_points')} points set aside, "
+        f"{len(a.get('stuck_frames') or [])} stuck"
+    )
 
 
 def _depth(d):
@@ -373,6 +389,9 @@ def tool_options(result, idx, paired_with=None, scope=None, f_source=None):
     evicted = _evict_option(c.get("evict"))
     if evicted is not None:
         opts["evict"] = evicted
+    adjusted = _final_adjust_option(c.get("final_adjust"))
+    if adjusted is not None:
+        opts["final_adjust"] = adjusted
     depthed = _depth_option(c.get("depth"))
     if depthed is not None:
         opts["depth"] = depthed

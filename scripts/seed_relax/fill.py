@@ -166,14 +166,22 @@ def ring_rows(mx, frames, want, state=None):
     return mx.obs_uv[rows], slot_i, slot_c, rows
 
 
-def adjust_held(mx, cam, state, max_iters=30):
+def adjust_held(mx, cam, state, max_iters=30, in_passes=False):
     """One adjustment over the state, poses and points only.
 
     The lens is HELD, both the focal and the spline closed, so the ring that
     just joined is absorbed by the geometry and not by the camera.  It is one
     plain solve over every row with nothing set aside: the lens has not been
     read on this evidence yet, so the rows that fit worst under it are not
-    mismatches to remove."""
+    mismatches to remove.  Each point stays the bearing or the position it is.
+
+    ``in_passes`` is the member's last adjustment (:mod:`final_adjust`): the
+    passes at their defaults, budget included, with the free points crossing
+    between bearing and position.  The observations of a point seen once are
+    left out of them: such a point is its own ray, so its residual is zero
+    whatever the poses are, and the passes would read it as part of the noise
+    level they set the others aside at.  The record then holds the passes' own
+    report under ``passes`` and the member rows they read under ``rows``."""
     from .timing import bundle_adjust
 
     frames = [int(f) for f in state["frames"]]
@@ -183,6 +191,8 @@ def adjust_held(mx, cam, state, max_iters=30):
     rows = mx.rows_all[np.isin(mx.obs_i[mx.rows_all], frames)]
     rows = rows[np.isin(mx.obs_c[rows], np.asarray(clusters, np.int64))]
     rows = structure.drop_pruned(state, rows)
+    if in_passes:
+        rows = rows[np.bincount(mx.obs_c[rows], minlength=mx.n_cl)[mx.obs_c[rows]] > 1]
     out = bundle_adjust(
         cam,
         np.ascontiguousarray(np.asarray(state["quats"], float)),
@@ -192,8 +202,11 @@ def adjust_held(mx, cam, state, max_iters=30):
         np.array([fslot[int(i)] for i in mx.obs_i[rows]], np.uint32),
         np.array([cslot[int(c)] for c in mx.obs_c[rows]], np.uint32),
         point_at_infinity=np.ascontiguousarray(np.asarray(state["at_inf"], bool)),
-        plain=True,
-        max_iters=int(max_iters),
+        **(
+            {"plain": False, "free_points_cross": True}
+            if in_passes
+            else {"plain": True, "max_iters": int(max_iters)}
+        ),
     )
     resid = np.asarray(out["residual_norms"])
     fin = np.isfinite(resid)
@@ -203,7 +216,7 @@ def adjust_held(mx, cam, state, max_iters=30):
         "quats": np.asarray(out["quaternions_wxyz"], float),
         "trans": np.asarray(out["translations"], float),
         "points": np.asarray(out["points"], float),
-        "at_inf": np.asarray(state["at_inf"], bool),
+        "at_inf": np.asarray(out["point_at_infinity"], bool),
         "pruned_rows": structure.pruned_rows(state),
     }
     rec = {
@@ -212,6 +225,9 @@ def adjust_held(mx, cam, state, max_iters=30):
         "reproj_med_px": float(np.median(resid[fin])) if fin.any() else None,
         "reproj_p90_px": float(np.percentile(resid[fin], 90)) if fin.any() else None,
     }
+    if in_passes:
+        rec["passes"] = out["passes"]
+        rec["rows"] = rows
     return new, rec
 
 

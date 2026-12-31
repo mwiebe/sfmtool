@@ -416,6 +416,9 @@ reads them again.
 
 One adjustment over what is left closes the stage, with the LENS HELD, so the
 geometry absorbs the hand-over before the lens is asked on all of the evidence.
+It is a plain solve as between the bands, since the member is not at its answer
+yet: the late release, where it runs, and the
+[final adjustment](#adjust-the-poses-and-the-points-in-passes) come after it.
 Where nothing was retired there is nothing to absorb and the state is handed
 straight back.
 
@@ -476,8 +479,8 @@ therefore read PER OBSERVATION. Where the observations that see the point behind
 them are a strict minority, they are dropped and the survivors are re-read; the
 point keeps the depth its agreeing views measured, and the observations it
 refused leave the member's admission. Nothing downstream reads them again: not
-the adjustment held between the bands, not the late release, and not the writer,
-so the released file states a point over the observations it was solved on and
+the adjustment held between the bands, not the late release, not the final
+adjustment, and not the writer, so the released file states a point over the observations it was solved on and
 no others. Where they are not a minority the point is the bearing it always was
 and its observations stand.
 
@@ -485,16 +488,65 @@ The pass, and the per-ring estimation of the fill-in, are the point
 estimation operation with the relaxation's settings
 ([triangulation-rules.md](../reconstruction/triangulation-rules.md)).
 
+## Adjust the poses and the points in passes
+
+Whether or not the late release ran, the member then gets one last adjustment
+of its poses and its points, with the LENS HELD. The plain solves before it
+leave two errors in the poses. A mismatched observation pulls on them, since a
+plain solve sets nothing aside. And a point that was marked a bearing while the
+poses were still off stays a bearing through every solve, holding the cameras
+that see it to a direction its rays do not agree on.
+
+This adjustment is [the passes](bundle-adjustment.md#the-passes) at their
+defaults, over the member's whole admission on the placed frames, with
+[free points crossing](bundle-adjustment.md#free-points-inverse-depth-and-the-storage-decision).
+The passes set observations and points aside at the noise level they measure,
+and read them again after each solve. The crossing solves each point in inverse
+depth and stores it as a position or as a bearing by its own observations, so a
+point marked wrongly no longer constrains the poses. The observations of a point
+seen once are left out: such a point is its own ray, so its residual is zero at
+any poses, and the passes would read those zeros into the noise level they set
+the other observations aside at. Either one alone leaves
+the poses off: with the marks held, the passes fit them to the bearings, and
+one plain solve with the points crossing still follows the mismatches.
+
+The lens is held because nothing after this stage reads it again, and a focal
+released here drifts on a member whose parallax does not fix it.
+
+What the adjustment decides about the evidence is a reading at its own noise
+level and takes nothing out of the member:
+
+* An OBSERVATION set aside stays in its point's track. The written file and the
+  manifest's inlier fraction count it at its residual, and a later adjustment
+  of the file decides on it again.
+* A STUCK image, one whose pose does not fit its own observations, stays in the
+  member at the pose the passes ended with, and the record names it.
+* A POINT set aside was left out of the last solve, or was set aside by the
+  decisions after it, so it is estimated again at the final poses under
+  [the rules above](#re-estimate-every-point), its cheirality prune included,
+  which is the one way an observation leaves the member here.
+
+A point seen once is estimated again with them, and every other point keeps the
+position or bearing the adjustment gave it.
+
+An adjustment that raises, that ends degenerate, or that has no finite residual
+is a refusal: the re-estimated state stands and the record says why. Otherwise
+the record holds how the passes ended and after how many, the noise level, how
+many observations and points were set aside, how many points crossed each way,
+and the stuck images.
+
 ## State a depth only where one was measured
 
-The re-estimation asks whether a point's rays cross at all. Its angular floor
-states that two rays are DISTINGUISHABLE, which is not the same as saying that
-the crossing is placed: a ray pair barely past the floor crosses at a depth the
-same pixel bar moves by most of the distance to the point, so the member would
-ship a position it cannot tell from any other position along the ray. This
-stage reads that error and withdraws the depth claim wherever the error
-swallows the depth. It is the last of the geometry stages, so what it reads are
-the poses, the lens and the depths the member ships.
+The re-estimation asks whether a point's rays cross at all, and the final
+adjustment stores a point as a position where its observations fit one better
+than a bearing. The angular floor states that two rays are DISTINGUISHABLE,
+which is not the same as saying that the crossing is placed: a ray pair barely
+past the floor crosses at a depth the same pixel bar moves by most of the
+distance to the point, so the member would ship a position it cannot tell from
+any other position along the ray. This stage reads that error and withdraws the
+depth claim wherever the error swallows the depth, a depth the final adjustment
+gave included. It is the last of the geometry stages, so what it reads are the
+poses, the lens and the depths the member ships.
 
 Per finite point, at the final geometry:
 
@@ -567,18 +619,18 @@ the reason.
 
 The release carries the relaxed camera, the placed poses, the finite points and
 the bearings, with the bearings stated homogeneously at `w = 0`. The
-observations a point estimation pruned are not in it. Its metadata
-records the released and chart focals, the spline and its domain, the early
-release's verdict, the orientation and the two readings behind it, the fill-in
-per band, the reconciliation's counts, the hand-over's counts and the depth
-reading's counts where they ran, the late release's verdict with
-its knot count, the finite and at-infinity point counts as the depth reading
-left them, and the runaway
-aggregates. A member either stage held or refused on carries the metadata it
-would have carried without that stage, and the manifest entry is where the
-holding or the refusal is recorded. The writer keeps a point only where at
-least two of its observations survive, so a single-view bearing from the
-re-estimation is not in the file; the record states how many those were.
+observations a point estimation pruned are not in it. Its metadata records the
+released and chart focals, the spline and its domain, the early release's
+verdict, the orientation and the two readings behind it, the fill-in per band,
+the reconciliation's counts, the hand-over's counts and the depth reading's
+counts where they ran, how the final adjustment ended and what it set aside,
+the late release's verdict with its knot count, the finite and at-infinity
+point counts as the depth reading left them, and the runaway aggregates. A
+member either stage held or refused on carries the metadata it would have
+carried without that stage, and the manifest entry is where the holding or the
+refusal is recorded. The writer keeps a point only where at least two of its
+observations survive, so a single-view bearing from the re-estimation is not in
+the file; the record states how many those were.
 
 The relaxed member is measured by the candidate battery on the FINITE channels,
 beside its rotation-only source, so a selection pass arbitrates between the two

@@ -345,10 +345,12 @@ def bundle_adjust_one_camera(
     runs: the state comes back as it went in and every residual norm is
     ``+inf``.
 
-    ``free_points_cross`` is off here, where the binding's own default is on:
-    the seed hands its at-infinity marks in as the representation each point
-    keeps for the whole solve (a direction stays a direction, a position a
-    position).  Every other keyword passes through unchanged."""
+    ``free_points_cross`` is off by default here, where the binding's own
+    default is on: the seed hands its at-infinity marks in as the
+    representation each point keeps for the whole solve (a direction stays a
+    direction, a position a position).  A caller that turns it on reads the
+    representation each point ended with from ``point_at_infinity``.  Every
+    other keyword passes through unchanged."""
     n_img = np.asarray(quaternions_wxyz).shape[0]
     result = bundle_adjust_in_passes(
         [camera],

@@ -1,16 +1,17 @@
 # Copyright The SfM Tool Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""The nine stages of the relaxation, on one member.
+"""The ten stages of the relaxation, on one member.
 
 Provenance: the study's `v2/v2lib.run_pipeline` (557-692) with the fill-in
 inserted from `v2/densify/densify_run.run_member` (354-489), with the scoring,
 the reference readings, the per-stage timings and the isolation switches
 removed, the reconciliation (`reconcile.py`) and the hand-over stage
-(`evict.py`) between the fill-in and the release, and the depth reading
-(`depth.py`) after the re-estimation.  What is left is the chain as it ships:
-gate, relax, fill in, reconcile, hand over, release, re-estimate, state the
-depths that were measured, report.
+(`evict.py`) between the fill-in and the release, and the final adjustment
+(`final_adjust.py`) and the depth reading (`depth.py`) after the re-estimation.
+What is left is the chain as it ships: gate, relax, fill in, reconcile, hand
+over, release, re-estimate, adjust in passes, state the depths that were
+measured, report.
 
 Nothing here reads a clock into the record.  The per-stage census is a count of
 what the stage decided, not how long it took; each stage's wall time goes to
@@ -28,6 +29,7 @@ from . import (
     depth,
     evict,
     fill,
+    final_adjust,
     lens,
     reconcile,
     relaxation,
@@ -264,7 +266,13 @@ def run_member(m, source, opts=None):
     census["f_eq_final"] = float(f_eq_final)
     census["tol_final_deg"] = math.degrees(float(tol_final))
 
-    # -- stage 7: the depth the release states -----------------------------
+    # -- stage 7: the final adjustment -------------------------------------
+    with timing.stage("relax.final_adjust"):
+        state, acens = final_adjust.final_adjust_stage(mx, cam, state, tol_final, say)
+    census["final_adjust"] = acens
+    census["reproj_final_med_px"] = acens.get("reproj_med_px", retri["reproj_med_px"])
+
+    # -- stage 8: the depth the release states -----------------------------
     with timing.stage("relax.depth"):
         state, dcens = depth.depth_stage(mx, cam, state, f_eq_final, say)
     census["depth"] = dcens
@@ -273,7 +281,7 @@ def run_member(m, source, opts=None):
     census["n_finite_final"] = int((~final_inf).sum())
     census["n_infinity_final"] = int(final_inf.sum())
 
-    # -- stage 8: the runaway report ---------------------------------------
+    # -- stage 9: the runaway report ---------------------------------------
     with timing.stage("relax.runaway"):
         frows, agg = report.runaway_report(mx, state)
     census["runaway"] = agg
@@ -281,7 +289,7 @@ def run_member(m, source, opts=None):
         say(
             f"  relax: {census['n_finite_final']} finite of "
             f"{census['n_points_final']}, reproj med "
-            f"{retri['reproj_med_px']}, worst frame {agg['worst_frame']} at "
+            f"{census['reproj_final_med_px']}, worst frame {agg['worst_frame']} at "
             f"isolation {agg['iso_max']}"
         )
 

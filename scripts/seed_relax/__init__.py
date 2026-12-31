@@ -27,9 +27,10 @@ Module map (each module carries its own provenance comment):
 * :mod:`pairs` -- candidate row pairs in one image, within a per-row reach.
 * :mod:`reconcile` -- the tracked points that rest on one measurement.
 * :mod:`evict` -- the coarse observations a finer tracked feature covers.
+* :mod:`final_adjust` -- the last adjustment, in passes under a held lens.
 * :mod:`depth` -- the points whose depth error swallows their own depth.
 * :mod:`report` -- the runaway-frame report.
-* :mod:`pipeline` -- the nine stages on one member.
+* :mod:`pipeline` -- the ten stages on one member.
 * :mod:`release` -- the arrays and manifest blocks the writer needs.
 * :mod:`timing` -- each stage's wall time, reported to a sink the caller
   installs.
@@ -77,7 +78,8 @@ class Options:
     ``knots_pinhole`` are the late release's knot counts, one per radial
     chart.  ``stop_before_fill`` skips the fill-in, the single-measurement
     reconciliation and the hand-over, so the member keeps its own admission
-    and goes straight to the late release, the re-estimate and the depths;
+    and goes straight to the late release, the re-estimate, the final
+    adjustment and the depths;
     the covisibility cover (``seed_cover``) relaxes its members this way."""
 
     ring_cap: int = 0

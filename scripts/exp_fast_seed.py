@@ -3937,7 +3937,7 @@ def relax_far_layers(rung, data_full, layers=None, opts=None):
             f"(+{(c.get('fill') or {}).get('n_added', 0)} clusters filled in), "
             f"early release {c.get('early_release')}, late release "
             + ("applied" if (c.get("late_release") or {}).get("applied") else "held")
-            + f", reproj med {(c.get('retri') or {}).get('reproj_med_px')} px "
+            + f", reproj med {c.get('reproj_final_med_px')} px "
             f"[{elapsed():.1f}s]"
         )
         idx += 1

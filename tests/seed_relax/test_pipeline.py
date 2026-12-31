@@ -69,15 +69,19 @@ def _project(cam, points, centre):
     return np.asarray(cam.ray_to_pixel_batch(np.ascontiguousarray(xc)), float)
 
 
-def _member():
-    """A rotation-only member: identity rotations, every point a bearing."""
+def _member(noise=0.0):
+    """A rotation-only member: identity rotations, every point a bearing.
+
+    ``noise`` is the standard deviation of its pixels' error."""
     import seed_candidate_eval as EV
 
     cam = _camera()
     pts = np.concatenate([FAR, NEAR])
+    rng = np.random.default_rng(4)
     obs_c, obs_i, obs_f, uv, keep = [], [], [], [], []
     for f in range(N_FRAMES):
         px = _project(cam, pts, CENTRES[f])
+        px = px + rng.normal(0.0, noise, px.shape)
         ok = np.isfinite(px).all(axis=1)
         for c in np.nonzero(ok)[0]:
             obs_c.append(int(c))
@@ -172,7 +176,10 @@ def test_the_chain_places_every_frame(relaxed):
     assert relaxed.census["early_release"] == "held"
 
 
-def test_the_near_points_graduate_and_the_far_ones_stay_bearings(relaxed):
+def test_the_near_points_graduate_and_the_far_ones_stay_bearings():
+    # The far points move by an eighth of a pixel over the frames, which is a
+    # depth where the pixels are exact and none under a noise of half a pixel.
+    relaxed = pipeline.run_member(_member(0.5), _source(), Options())
     at_inf = np.asarray(relaxed.state["at_inf"], bool)
     clusters = np.asarray(relaxed.state["clusters"], np.int64)
     finite = set(clusters[~at_inf].tolist())
@@ -369,6 +376,61 @@ def test_every_point_is_re_estimated_at_the_end(relaxed):
     assert retri["n_points"] == len(relaxed.state["at_inf"])
     assert retri["reproj_med_px"] < 1.0
     assert relaxed.census["n_finite_final"] > len(NEAR) * 0.9
+
+
+def test_the_member_ships_the_final_adjustment(monkeypatch):
+    from seed_relax import depth
+
+    read = []
+    depth_stage = depth.depth_stage
+
+    def reading(mx, cam, state, *args):
+        read.append(state)
+        return depth_stage(mx, cam, state, *args)
+
+    monkeypatch.setattr(depth, "depth_stage", reading)
+    got = pipeline.run_member(_member(0.5), _source(), Options())
+    final = got.census["final_adjust"]
+    assert final["n_passes"] >= 3
+    # The depths are read at the adjusted state, and the poses are its own.
+    for key in ("quats", "trans"):
+        np.testing.assert_array_equal(got.state[key], read[0][key])
+    finite = ~got.state["at_inf"]
+    np.testing.assert_array_equal(
+        got.state["points"][finite], read[0]["points"][finite]
+    )
+    assert release.relaxation_block(got)["final_adjust"] == final
+    assert release.tool_options(got, 0)["final_adjust"].startswith(
+        f"{final['end']} after {final['n_passes']} passes, "
+    )
+
+
+def test_a_refused_final_adjustment_leaves_the_re_estimated_member(monkeypatch):
+    from seed_relax import final_adjust, structure
+
+    estimated = []
+    estimate_points = structure.estimate_points
+
+    def estimating(*args, **kwargs):
+        out = estimate_points(*args, **kwargs)
+        estimated.append((args[1], args[2], out[0]))
+        return out
+
+    def raising(*args, **kwargs):
+        raise ValueError("stubbed")
+
+    monkeypatch.setattr(structure, "estimate_points", estimating)
+    monkeypatch.setattr(final_adjust.fill, "adjust_held", raising)
+    options = Options(stop_before_fill=True)
+    got = pipeline.run_member(_member(0.5), _source(), options)
+    assert got.census["final_adjust"] == {"refused": "ValueError: stubbed"}
+    quats, trans, points = estimated[-1]
+    np.testing.assert_array_equal(got.state["quats"], quats)
+    np.testing.assert_array_equal(got.state["trans"], trans)
+    finite = ~got.state["at_inf"]
+    assert finite.any()
+    np.testing.assert_array_equal(got.state["points"][finite], points[finite])
+    assert "final_adjust" not in release.tool_options(got, 0)
 
 
 def test_the_runaway_report_is_recorded_and_cuts_nothing(relaxed):
