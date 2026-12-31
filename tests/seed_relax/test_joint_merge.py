@@ -86,7 +86,11 @@ def run_joint_merge(monkeypatch, files, C, R, adjust):
 def test_the_second_solve_starts_from_the_first_ones_points(monkeypatch, seed):
     """A member merged 0.8 degrees off is moved into place by the first solve,
     and another whose keypoints are random is refused.  The second solve's
-    start then fits as the first solve's end does."""
+    start then fits as the first solve's end does.
+
+    The first solve moves the member into place for these seeds.  For about one
+    seed in seven it leaves the member where it was, and then the second start
+    is off as well, so a seed is not to be exchanged without a look at that."""
     rng = np.random.default_rng(seed)
     C = np.column_stack(
         [np.linspace(-2, 2, N_IMAGES), rng.normal(0, 0.1, (N_IMAGES, 2))]
