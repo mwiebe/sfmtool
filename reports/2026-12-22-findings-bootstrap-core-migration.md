@@ -113,9 +113,16 @@ and the plain solve.
 **The final adjustment takes a large share of the seed's time where the relaxation runs in full**
 - Location: `scripts/seed_relax/final_adjust.py`; `scripts/seed_relax/pipeline.py`.
 - Problem: with `SFMTOOL_RELAX` at its default the loop's rotation-only members are relaxed through the fill-in, which the fleet runs turn off, and these larger members get the final adjustment too. Over five captures it takes 6 to 182 s of a seed run of 20 to 777 s, 13% to 28% of each. On those captures the filled members within the pass bars went from 10 to 11 of 37, and those with right poses from 14 to 19; no member left the bars.
-- Proposed fix: measure where the passes spend the time on the largest member (over 200 images on one capture), and whether fewer passes or a subset of the points gives the same poses.
+- Proposed fix: measure where the passes spend the time on the largest member (over 200 images on one capture), and whether fewer passes or a subset of the points gives the same poses. Adjusting identical members once saves little: exact copies hold 0% to 1.5% of the observations times passes on four of the five captures and 32% on the smallest, while the largest member holds 40% on the slowest. Of the 120 members, 48 stop at the limit of 8 passes without settling.
 - Effort: medium.
 - Risk: low.
+
+**The second solve of a pooled set starts from poses and points that do not belong together, and its check is not acted on**
+- Location: `scripts/seed_cover.py` (`joint_merge`).
+- Problem: when the check after the first solve drops a member or an image, the second solve starts at the poses the first ended at, but `joint_tracks` gives it the points at their positions in the merged start frame. The two disagree by whatever the first solve moved. The check after the second solve is recorded and drops nothing. On one capture a group of 141 images starts at a median rotation error of 0.33 degrees, loses one image to the check, and the second solve turns three members by about 14 degrees; the check reads the three as failing, and the file is written with them at 2.98 degrees. With the first solve's points carried into the second, the same group ends at 0.16 degrees with all 140 images right. Over the 76 groups of 39 captures that take a second solve and can be judged, carrying the points gives 34 within the pass bars against 33, and none leaves them; the largest candidate of any kind within the bars, summed over the captures, goes from 1072 to 1154 images, against 1151 before the final adjustment. The largest losses are small groups: one within the bars goes from 20 to 18 right images, and one outside them from 18 to none.
+- Proposed fix: start the second solve from the first one's points where it holds them, after which the second check reads no member of the 76 groups as failing; then act on that check as a safeguard, by writing the first solve's result. Acting on it without the points carried would refuse members of a group of 49 images that passes.
+- Effort: small, and a run over every capture.
+- Risk: medium; the pooled candidates and the cover's merge change.
 
 **The seed relaxation's spec names switches that do not exist**
 - Location: `specs/core/geometry/seed-relaxation.md` § "Determinism and options"; `scripts/seed_relax/__init__.py` (`Options`, `options`).

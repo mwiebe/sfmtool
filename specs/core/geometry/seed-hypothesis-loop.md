@@ -464,9 +464,10 @@ fourth groups are within the pass bars about as often as the first
 ([measurements](seed-hypothesis-loop-measurements.md#every-group-of-the-pool-as-a-candidate-2026-12-31)).
 Two groups share no member but may pose some of the same images, in the same
 or in another geometry. The manifest's `pool` block lists the groups in order,
-and `pooled` lists the index of each one's candidate in the same order. The
-`pooled` candidates have no focal scan, do not qualify and are not measured by
-the evaluation battery.
+and `pooled` lists the index of each one's candidate in the same order; a group
+whose adjustment fails has an entry with no file, and the others are still
+written. The `pooled` candidates have no focal scan, do not qualify and are not
+measured by the evaluation battery.
 
 ## Rank
 

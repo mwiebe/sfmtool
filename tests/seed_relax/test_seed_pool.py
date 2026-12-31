@@ -28,11 +28,13 @@ GEOMETRY = [0, 0, 1, 1]
 
 
 @pytest.fixture
-def pool(monkeypatch, tmp_path):
+def pool(request, monkeypatch, tmp_path):
     """`(record, hypotheses)` of a pool phase over four near candidates.
 
     The solves, the files and the joint adjustment are stand-ins; the
-    comparison, the groups and the committing are the script's own."""
+    comparison, the groups and the committing are the script's own.  The
+    parameter, when given, is the members of the group whose adjustment raises."""
+    failing = getattr(request, "param", None)
     rng = np.random.default_rng(0)
     names = [f"{k:02d}.jpg" for k in range(N_IMAGES)]
     scenes = [
@@ -65,10 +67,17 @@ def pool(monkeypatch, tmp_path):
     def commit(rung, idx, res, write, model):
         path = write(tmp_path / f"h{idx:02d}.sfmr")
         rung.hypotheses.append(
-            dict(idx=idx, model=model, flags=res["flags"], release_file=path.name)
+            dict(
+                idx=idx,
+                model=model,
+                flags=res["flags"],
+                release_file=path and path.name,
+            )
         )
 
     def merge(root, members, accepted, names, C, R, owner, out, options, opt_f):
+        if set(members) == failing:
+            raise ValueError("no adjustment")
         return dict(kept=[i for i, _ in accepted], focal=500.0)
 
     covis = types.SimpleNamespace(
@@ -114,3 +123,12 @@ def test_every_group_is_written_as_a_pooled_member(pool):
     by_members = {frozenset(h["members"]): h["posed_frames"] for h in pooled}
     assert by_members[frozenset({0, 1})] == list(range(0, 7))
     assert by_members[frozenset({2, 3})] == list(range(4, 12))
+
+
+@pytest.mark.parametrize("pool", [{2, 3}], indirect=True)
+def test_a_group_that_fails_to_adjust_does_not_lose_the_next(pool):
+    record, hypotheses = pool
+    files = {h["idx"]: h["release_file"] for h in hypotheses}
+    # The first group has an entry without a file, and the second is written.
+    assert record["groups"][0]["members"] == [2, 3]
+    assert [files[i] for i in record["pooled"]] == [None, "h05.sfmr"]
