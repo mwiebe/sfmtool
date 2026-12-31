@@ -635,4 +635,6 @@ The other eleven are unchanged in their pick and their count: `DnDTabletop`, `Ke
 - The weights measured on the adjusted members are 1 for a near/far agreement, 0.38 for near/near and 0.34 for far/far, against 1, 0.5 and 0.3 in use. Each capture was judged with the weights of the other 38, which stay within 0.30 to 0.50 and 0.31 to 0.37. They gain no capture.
 - Choosing one group by the merge itself does not do as well as writing them: the group whose members' focals spread least is within the bars on 21 captures and the one with the largest share of inliers at the start on 19, but the largest candidates then sum to 861 and 854 images.
 
+**Check.** Ten of the captures seeded end to end give the pooled candidates of the table, and every finite, near-field and relaxed candidate is unchanged. Nine of them grow a group; a pooled candidate is within the bars on 8 of the nine, where it was on 3.
+
 **Decision.** Every group is written, at most four as before, and the weights stay.

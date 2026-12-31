@@ -110,6 +110,13 @@ and the plain solve.
 
 > _Status (2026-12-31): **Done** — every group the pool grows, at most four, is written as a `pooled` candidate. From the stored candidates of the fleet run, a pooled candidate is within the pass bars on 29 of 39 captures, where it was on 16 with the best group only and on 19 before the final adjustment. The weights measured again give no better groups and stay. The order of the groups still does not say which one is right, and no longer decides what is written. Branch `bootstrap-core-migration`._
 
+**The final adjustment takes a large share of the seed's time where the relaxation runs in full**
+- Location: `scripts/seed_relax/final_adjust.py`; `scripts/seed_relax/pipeline.py`.
+- Problem: with `SFMTOOL_RELAX` at its default the loop's rotation-only members are relaxed through the fill-in, which the fleet runs turn off, and these larger members get the final adjustment too. Over five captures it takes 6 to 182 s of a seed run of 20 to 777 s, 13% to 28% of each. On those captures the filled members within the pass bars went from 10 to 11 of 37, and those with right poses from 14 to 19; no member left the bars.
+- Proposed fix: measure where the passes spend the time on the largest member (over 200 images on one capture), and whether fewer passes or a subset of the points gives the same poses.
+- Effort: medium.
+- Risk: low.
+
 **The seed relaxation's spec names switches that do not exist**
 - Location: `specs/core/geometry/seed-relaxation.md` § "Determinism and options"; `scripts/seed_relax/__init__.py` (`Options`, `options`).
 - Problem: the spec says that the reconciliation, the hand-over and the depth reading each have a kill switch. `Options` has none of the three, and no environment variable turns one off. It also leaves out `stop_before_fill`, which skips the fill-in, the reconciliation and the hand-over.
