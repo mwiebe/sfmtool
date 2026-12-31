@@ -222,11 +222,13 @@ def joint_tracks(sources, names):
     image, the earliest.  Observations in images outside ``names`` are left
     out, and so is a point left with fewer than two.
 
-    Returns ``(points, colors, obs)`` with ``obs`` the per-observation arrays
-    ``point``, ``image``, ``feature`` and ``uv``, sorted by point."""
+    Returns ``(points, colors, obs, joined)`` with ``obs`` the per-observation
+    arrays ``point``, ``image``, ``feature`` and ``uv``, sorted by point, and
+    ``joined`` one array per source: the joint point each of its points is
+    part of, ``-1`` for a point left out."""
     at = {n: k for k, n in enumerate(names)}
     parent, pos, col, rows = [], [], [], []
-    owner = {}
+    owner, taken = {}, []
 
     def find(i):
         while parent[i] != i:
@@ -243,6 +245,7 @@ def joint_tracks(sources, names):
         starts = np.concatenate(
             [[0], np.cumsum(d["observation_counts"], dtype=np.int64)]
         )
+        taken.append(np.full(len(xyzw), -1, np.int64))
         for p in np.nonzero(xyzw[:, 3] != 0)[0]:
             r = order[starts[p] : starts[p + 1]]
             r = r[img_of[r] >= 0]
@@ -251,7 +254,7 @@ def joint_tracks(sources, names):
             x = xyzw[p, :3] / xyzw[p, 3]
             if tf is not None:
                 x = tf["s"] * tf["Q"] @ x + tf["t"]
-            g = len(parent)
+            g = taken[-1][p] = len(parent)
             parent.append(g)
             pos.append(x)
             col.append(np.asarray(d["colors_rgb"])[p])
@@ -276,6 +279,10 @@ def joint_tracks(sources, names):
     remap = {int(g): k for k, g in enumerate(keep_pt)}
     point = np.array([remap[int(g)] for g in root[m]], np.int64)
     srt = np.argsort(point, kind="stable")
+    joined = [
+        np.array([remap.get(find(g), -1) if g >= 0 else -1 for g in t], np.int64)
+        for t in taken
+    ]
     return (
         np.asarray(pos)[keep_pt],
         np.asarray(col)[keep_pt],
@@ -285,6 +292,7 @@ def joint_tracks(sources, names):
             "feature": obs[m][srt, 1],
             "uv": uv[m][srt],
         },
+        joined,
     )
 
 
@@ -414,6 +422,17 @@ def joint_merge(
     and the single images that fail it in the members that pass, adjust once
     more, and write the result to ``out``.
 
+    The second adjustment starts at the state the first ended in: its poses,
+    its camera and its points.  Its tracks are joined again from the kept
+    members alone, so a track that only dropped members or images held is
+    gone, and one that a dropped member joined from two may come apart; both
+    parts then start at the joined point's adjusted position.  Every point of
+    the second joining is part of one of the first, since it joins a subset
+    of the same tracks.  All of them are finite positions, in both
+    adjustments: ``joint_tracks`` takes no point at infinity and ``adjust``
+    lets none cross.  A point the first adjustment left without a position
+    has none in the second, which is not given its observations.
+
     ``accepted`` is ``[(member index, gate record)]`` in acceptance order,
     ``member_paths`` their release files, ``(names, C, R)`` the gated merged
     poses and ``owner`` the member each image came from (``-1``, the pick).
@@ -436,11 +455,19 @@ def joint_merge(
     record = {}
     keep_m = [-1] + [i for i, _ in accepted]
     keep = np.ones(len(names), bool)
+    # The first adjustment's points, and the one each member's point is in.
+    ended = None
     for rnd in ("first", "second"):
         k = keep & np.isin(owner, keep_m)
         nm = [n for n, ok in zip(names, k) if ok]
         C0, R0 = C[k], R[k]
-        pts, cols, obs = joint_tracks([(files[i], tfs[i]) for i in keep_m], nm)
+        pts, cols, obs, joined = joint_tracks([(files[i], tfs[i]) for i in keep_m], nm)
+        joined = dict(zip(keep_m, joined))
+        if ended is not None:
+            pts_ended, joined_ended = ended
+            for i, now in joined.items():
+                held = now >= 0
+                pts[now[held]] = pts_ended[joined_ended[i][held]]
         Ca, Ra, pa, res, cam_a, bound = adjust(cam, pts, obs, C0, R0, opt_f)
         if opt_f and not (
             FOCAL_BAND[0] <= cam_a.parameters["focal_length"] / f0 <= FOCAL_BAND[1]
@@ -462,10 +489,11 @@ def joint_merge(
         record["dropped_images"] = [names[j] for j in bad]
         keep_m = [m for m in keep_m if m not in drop]
         keep[bad] = False
-        # The second adjustment starts where the first ended.
+        # The second adjustment starts where the first ended, points included:
+        # their merged positions do not belong to the adjusted poses.
         C, R = C.copy(), R.copy()
         C[k], R[k] = Ca, Ra
-        cam = cam_a
+        cam, ended = cam_a, (pa, joined)
     record["kept"] = [m for m in keep_m if m != -1]
     record["focal_start"] = f0
     record["focal"] = float(cam_a.parameters["focal_length"])

@@ -124,6 +124,8 @@ and the plain solve.
 - Effort: small, and a run over every capture.
 - Risk: medium; the pooled candidates and the cover's merge change.
 
+> _Status (2026-12-31): **Done** — the second solve starts from the first one's points, as it does from its poses and camera. Over the same groups 34 are within the pass bars against 33 and none leaves them, the summed largest candidate goes from 1072 to 1154 images, and the second check reads no member as failing where it read some in 6 groups. The safeguard, writing the first solve's result when the second check fails, is not added: no measured group would use it. The group that goes from 18 right images to none does so by chance; the one that goes from 20 to 18 keeps an error its first solve already ends with ([measurements](../specs/core/geometry/seed-hypothesis-loop-measurements.md#the-second-solve-of-a-joint-adjustment-2026-12-31)). Branch `bootstrap-core-migration`._
+
 **The seed relaxation's spec names switches that do not exist**
 - Location: `specs/core/geometry/seed-relaxation.md` § "Determinism and options"; `scripts/seed_relax/__init__.py` (`Options`, `options`).
 - Problem: the spec says that the reconciliation, the hand-over and the depth reading each have a kill switch. `Options` has none of the three, and no environment variable turns one off. It also leaves out `stop_before_fill`, which skips the fill-in, the reconciliation and the hand-over.

@@ -641,3 +641,26 @@ The other eleven are unchanged in their pick and their count: `DnDTabletop`, `Ke
 **Check.** Ten of the captures seeded end to end give the pooled candidates of the table, and every finite, near-field and relaxed candidate is unchanged. Nine of them grow a group; a pooled candidate is within the bars on 8 of the nine, where it was on 3.
 
 **Decision.** Every group is written, at most four as before, and the weights stay.
+
+## The second solve of a joint adjustment (2026-12-31)
+
+**Question.** When the check after a joint adjustment's first solve refuses a member or an image, the group is solved once more without it. Does it matter whether the second solve starts from the points as the members were merged, or from the points the first solve ended with?
+
+**Method.** `joint_merge` runs over every group of up to four per capture, grown again from the stored candidates of the fleet run after the final adjustment, with the points taken from the merge and with the points carried. 37 captures give 125 groups. 46 take one solve and are identical in the two. 79 take two, and 76 of those have a reference that can judge them.
+
+| second solve starts from | the merged points | the first solve's points |
+|---|---|---|
+| groups within the pass bars, of 76 | 33 | 34 |
+| images placed within 5° and 5%, of 2227 | 1722 | 1742 |
+| largest candidate of any kind within the bars, summed over 39 captures | 1072 | 1154 |
+| groups with a member that fails the second check, of 79 | 6 | 0 |
+
+- The largest change is one group of 141 images. Its merged poses are 0.33° from the reference. From the merged points the second solve turns three members by about 14° and ends at 2.98° with 110 of 140 images right; from the carried points it ends at 0.16° with all 140 right. This group accounts for the whole gain in the third row. No group leaves the pass bars.
+- Without that group the count of right images falls by 10: five other groups gain 12 images and four lose 22. A group of 20 images outside the bars goes from 18 right images to none, one within the bars from 20 to 18, and two outside them lose one image each. Of the groups whose count does not change, one outside the bars goes from 0.46° to 0.70°, and two go up in centre error, one within the bars from 0.3% to 0.5% and one outside them from 0.2% to 0.7%.
+- The loss of 18 images is chance. With the merged centres moved by 1e-6 to 1e-3 of the group's extent, twelve times, the carried points give 18 right images each time, and the merged points give 18 ten times, 10 once and none once.
+- The loss of 2 images is not chance at small movements: the nine starts moved by 1e-6 to 1e-4 repeat it, and the three moved by 1e-3 give 20 right images either way. The first solve ends with these two images misplaced. The second solve stays at that state when it is given its points, and from the merged points it happens to leave it.
+- No point is without a position after a first solve, in any of the groups.
+
+**The cover's merge.** The cover (`SFMTOOL_RELAX_COVER`) calls the same function with the pick as the root and the camera held. Sets grown from each capture's first qualified candidate over its stored relaxed members, through the cover's gate, give 24 merges, 13 of them with a second solve. 10 of the 13 are within the bars either way, the right images go from 377 to 378, and no merge loses one; the 11 with one solve are identical.
+
+**Check.** Three captures seeded end to end write the pooled candidates of the replay, six of them on two captures, the group of 141 images among them. The third grows no group. The other 155 candidates are identical to those of the stored run.

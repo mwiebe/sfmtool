@@ -469,6 +469,21 @@ whose adjustment fails has an entry with no file, and the others are still
 written. The `pooled` candidates have no focal scan, do not qualify and are not
 measured by the evaluation battery.
 
+The joint adjustment (`joint_merge` in `scripts/seed_cover.py`) solves a group,
+checks each member's images against the result, and when the check refuses a
+member or a single image, solves once more without them. The second solve starts
+at the state the first ended in: its poses, its camera and its points. The
+points' positions in the merged frame do not belong to the adjusted poses, and
+a solve started from the two together can turn members away from the rest
+([measurements](seed-hypothesis-loop-measurements.md#the-second-solve-of-a-joint-adjustment-2026-12-31)).
+The second solve's tracks are joined again from the kept members, so a point
+that only refused members or images held is left out, and two points that only
+a refused member joined both start where the joined point ended. Every point of
+a joint adjustment is a finite position in both solves: the members' points at
+infinity are left out of it, and none becomes a direction. A point the first
+solve leaves without a position is not given to the second. The check after the
+second solve is recorded and refuses nothing.
+
 ## Rank
 
 Each committed candidate records its released focal, released inlier
