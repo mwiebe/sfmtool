@@ -321,7 +321,7 @@ leave the mismatches, while every observation of the rung stays in every
 solve. Two adjustments of the pool, which builds a candidate from several
 relaxed members, run the same way for the same reason: the adjustment of a
 pool set's probe, which becomes the root the other members are gated
-against, and the joint adjustment of the pooled set, whose members are then
+against, and the joint adjustment of a pooled set, whose members are then
 checked on their shares of inliers over every observation given. The file
 written from the joint adjustment holds the observations whose residual is
 under that adjustment's own inlier bound, five noise levels at the adjusted
@@ -443,6 +443,31 @@ two shared frames, never collapse.
 That is dedup, not judgment: it removes one answer found twice and never
 chooses between two different ones. Everything surviving it commits.
 
+## The pool
+
+With `SFMTOOL_SEED_POOL=1` (off by default) the seed also builds candidates
+from small sets of images. It covers the capture with overlapping sets of up
+to 20 images, walked over the covisibility graph, and solves each set twice: a
+finite near-field candidate, and a rotation-only fit relaxed up to the
+fill-in, on a more compact set of its own. Two candidates
+that share enough posed images are compared on their poses there, and
+candidates that agree are grown into groups, each in one merged frame. A group
+has at least two members, a candidate belongs to at most one group, and at
+most `MAX_GROUPS` (4) groups are grown. Groups are ordered by the summed
+weight of their members' agreements (`scripts/seed_pool.py`).
+
+Every group is adjusted jointly and committed as a `pooled` candidate of its
+own. The agreement compares poses and reads no focal, so several candidates
+with the same wrong focal can agree and outweigh a group that is right, and
+the order of the groups does not say which one is right: the second, third and
+fourth groups are within the pass bars about as often as the first
+([measurements](seed-hypothesis-loop-measurements.md#every-group-of-the-pool-as-a-candidate-2026-12-31)).
+Two groups share no member but may pose some of the same images, in the same
+or in another geometry. The manifest's `pool` block lists the groups in order,
+and `pooled` lists the index of each one's candidate in the same order. The
+`pooled` candidates have no focal scan, do not qualify and are not measured by
+the evaluation battery.
+
 ## Rank
 
 Each committed candidate records its released focal, released inlier
@@ -518,9 +543,10 @@ gates qualification and orders the rank is proposed in
 `sfmr/candidate_solves/` is the product: one `h<NN>.sfmr` per committed
 member and a `manifest.json` naming them, self-contained, with no other
 file to read and no stamp in any path. Members are the finite
-candidates, the rotation-only far-field layers, and the relaxed siblings
+candidates, the rotation-only far-field layers, the relaxed siblings
 those layers commit (see
-[seed-relaxation.md](seed-relaxation.md)), in commit order.
+[seed-relaxation.md](seed-relaxation.md)), and, when it runs, the candidates
+of [the pool](#the-pool), in commit order.
 
 A member's release is release-grade: poses and points, no consensus
 bitmaps and no patch frames. The artifacts are written under the

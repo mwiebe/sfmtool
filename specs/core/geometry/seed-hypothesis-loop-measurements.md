@@ -609,3 +609,30 @@ The other eleven are unchanged in their pick and their count: `DnDTabletop`, `Ke
 | unapproved references (31): pick within the bars | 19 | 19 |
 | unapproved: candidates within the bars | 499 of 2303 | 500 of 2303 |
 | unapproved: pick focal more than 5% short | 4 | 4 |
+
+## Every group of the pool as a candidate (2026-12-31)
+
+**Question.** The final adjustment of the relaxed members raised the number of them within the pass bars but lowered the number of captures whose pooled candidate is, because the pool wrote its best group only. Does writing more groups, or measuring the agreement weights again, bring the right ones back?
+
+**Method.** The pool's comparison, groups and joint adjustments were run again from the stored candidates of two fleet runs, one before the final adjustment and one after. The best group's result equals the stored pooled candidate on every capture. 39 captures have a reference; 37 of them grow a group. Fixed before measuring: first the captures with a pooled candidate within the pass bars, then the images of the largest candidate of any kind within them (placed within 5° and 5%), summed over the 39, then the cost.
+
+| groups written | captures with one within the bars, before / after | largest, summed, before / after | candidates written, after | outside the bars, after | added time, after |
+|---|---|---|---|---|---|
+| the best | 19 / 16 | 1032 / 969 | 37 | 21 | |
+| the best two | 25 / 25 | 1121 / 1042 | 72 | 36 | 53 s |
+| the best three | 30 / 29 | 1144 / 1061 | 103 | 55 | 78 s |
+| all of up to four | 30 / 29 | 1151 / 1072 | 125 | 68 | 92 s |
+| all of up to eight | 30 / 29 | 1155 / 1073 | 171 | 102 | 117 s |
+| all of up to four, the added ones with three or more members | 26 / 26 | 1151 / 1072 | 96 | 53 | 77 s |
+| the best, weights measured again | – / 15 | – / 944 | 37 | 22 | |
+| the best two, weights measured again | – / 24 | – / 1030 | 72 | 38 | 53 s |
+| all of up to four, weights measured again | – / 29 | – / 1041 | 125 | 70 | 91 s |
+
+"Before" and "after" are the two runs. The time is summed over the 39 captures, on a shared host.
+
+- By rank, the groups within the bars after the final adjustment are 16 of 37, 20 of 35, 12 of 31 and 9 of 22; before it, 19 of 37, 15 of 36, 17 of 32 and 7 of 25. The score orders the groups and does not separate the right ones from the wrong ones.
+- The groups share no member. Of the 88 groups ranked second to fourth, 65 share too few images with the best group to be compared with it (or none), 22 disagree with it and 1 agrees.
+- The weights measured on the adjusted members are 1 for a near/far agreement, 0.38 for near/near and 0.34 for far/far, against 1, 0.5 and 0.3 in use. Each capture was judged with the weights of the other 38, which stay within 0.30 to 0.50 and 0.31 to 0.37. They gain no capture.
+- Choosing one group by the merge itself does not do as well as writing them: the group whose members' focals spread least is within the bars on 21 captures and the one with the largest share of inliers at the start on 19, but the largest candidates then sum to 861 and 854 images.
+
+**Decision.** Every group is written, at most four as before, and the weights stay.

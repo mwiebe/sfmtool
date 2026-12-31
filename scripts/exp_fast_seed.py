@@ -5500,8 +5500,10 @@ def pool_near(rung, k, g, d, f0):
 def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
     """THE POOL (prototype, ``SFMTOOL_SEED_POOL=1``): both fields solved on
     the same small covisibility sets, cross-checked wherever they overlap,
-    and the best consistent group written as a ``pooled`` member
-    (``seed_pool``).
+    and every consistent group (``seed_pool.groups``, at most
+    ``seed_pool.MAX_GROUPS``) written as a ``pooled`` member of its own.
+    The groups share no candidate, and their scores do not say which of them
+    is right, so the set holds each group's answer.
 
     The pool's far layers are taken back off the rung's layer lists, so the
     evaluation battery measures exactly the set it measures without the
@@ -5634,7 +5636,8 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
             for g in G
         ],
         "verdicts": verdicts,
-        "pooled": None,
+        # The ``pooled`` members' indices, in the order of ``groups``.
+        "pooled": [],
     }
     print(
         f"pool: {len(cands)} candidates "
@@ -5651,20 +5654,20 @@ def pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src):
         )
         + f"; verdicts {[(k, v['verdict']) for k, v in verdicts.items()]}"
     )
-    if best is not None:
-        record["pooled"] = pool_merge(rung, cands, best, path)
+    for g in G:
+        record["pooled"].append(pool_merge(rung, cands, g, path))
     record["t_s"] = round(elapsed() - t0, 2)
     return record
 
 
-def pool_merge(rung, cands, best, path):
-    """Adjust the best group jointly (``seed_cover.joint_merge``, its root in
+def pool_merge(rung, cands, group, path):
+    """Adjust one group jointly (``seed_cover.joint_merge``, its root in
     the pick's place) and commit it as a ``pooled`` member."""
-    root = cands[best["members"][0]]["idx"]
-    root_far = cands[best["members"][0]]["field"] == "far"
+    root = cands[group["members"][0]]["idx"]
+    root_far = cands[group["members"][0]]["field"] == "far"
     idx = len(rung.hypotheses)
-    owner = [-1 if o == -1 else cands[o]["idx"] for o in best["owner"]]
-    accepted = [(cands[i]["idx"], a) for i, a in best["accepted"]]
+    owner = [-1 if o == -1 else cands[o]["idx"] for o in group["owner"]]
+    accepted = [(cands[i]["idx"], a) for i, a in group["accepted"]]
     tool_options = {
         "hypothesis_index": str(idx),
         "structure_model": "pooled",
@@ -5678,11 +5681,11 @@ def pool_merge(rung, cands, best, path):
             joint.update(
                 seed_cover.joint_merge(
                     path[root],
-                    {cands[i]["idx"]: path[cands[i]["idx"]] for i in best["members"]},
+                    {cands[i]["idx"]: path[cands[i]["idx"]] for i in group["members"]},
                     accepted,
-                    best["names"],
-                    best["C"],
-                    best["R"],
+                    group["names"],
+                    group["C"],
+                    group["R"],
                     owner,
                     out,
                     tool_options,
@@ -5705,7 +5708,7 @@ def pool_merge(rung, cands, best, path):
         "posed": np.zeros(len(rung.names), bool),
         "reach": 0.0,
         "flags": ["pooled"],
-        "kept": len(best["names"]),
+        "kept": len(group["names"]),
         "spread": None,
     }
     commit_hypothesis(rung, idx, res, write, model="pooled")
@@ -5715,7 +5718,7 @@ def pool_merge(rung, cands, best, path):
     dropped = set(joint.get("dropped_images", []))
     shipped = [
         n
-        for n, o in zip(best["names"], owner)
+        for n, o in zip(group["names"], owner)
         if (o == -1 or o in kept) and n not in dropped
     ]
     at = {str(n).replace("\\", "/"): k for k, n in enumerate(rung.names)}
@@ -5725,18 +5728,18 @@ def pool_merge(rung, cands, best, path):
         posed_frames=posed,
         reach=capture_reach(np.asarray(posed, np.int64)) if posed else 0.0,
         merged_from=int(root),
-        members=[cands[i]["idx"] for i in best["members"]],
+        members=[cands[i]["idx"] for i in group["members"]],
         accepted=[{"idx": i, **seed_pool.record(a)} for i, a in accepted],
-        n_images_gated=len(best["names"]),
+        n_images_gated=len(group["names"]),
         n_images=len(shipped),
         joint=joint,
         # How far to trust the group: its agreeing edges among its members,
         # weighted and counted by field pair (``seed_pool.support``).  A group
         # with no near/far edge rests on one field's agreement with itself.
-        support=best["support"],
+        support=group["support"],
     )
     print(
-        f"hypothesis {idx} committed: pooled from h{root}, {len(best['members'])} "
+        f"hypothesis {idx} committed: pooled from h{root}, {len(group['members'])} "
         f"members, {len(shipped)} images after the joint adjustment, flags pooled, "
         f"qualified False [{elapsed():.1f}s]"
     )
@@ -5851,7 +5854,7 @@ def main():
         relax_far_layers(rung, data_full)
     # THE POOL (prototype, ``SFMTOOL_SEED_POOL=1``): small sets solved in both
     # fields and cross-checked; it commits members and one ``pooled`` merge
-    # beside the set and reaches neither the rank nor the battery.
+    # per group beside the set and reaches neither the rank nor the battery.
     pool = None
     if seed_pool.pool_on():
         pool = pool_phase(rung, data_full, hyps, f_probe, f_rot, f_src)

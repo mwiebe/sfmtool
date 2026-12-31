@@ -20,8 +20,9 @@ overlap (``SFMTOOL_SEED_POOL=1``; off by default).
    (:func:`own_parallax`).
 4. :func:`groups` grows groups of mutually consistent candidates in one merged
    frame and ranks them by weighted agreement (``WEIGHTS``: a near/far edge
-   counts most), and :func:`verdict` reads an outside candidate (such as the
-   seed's pick) against the best group's members by the same weights.
+   counts most).  The driver writes the merge of every group.
+   :func:`verdict` reads an outside candidate (such as the seed's pick)
+   against the best group's members by the same weights.
 
 Everything here reads release files and finished arrays; nothing feeds back
 into the pick."""
@@ -43,14 +44,18 @@ SET_SIZE = 20
 MAX_SETS = 20
 #: Pairs need this many shared posed images to be compared at all.
 MIN_SHARED = SC.MIN_SHARED
-#: Groups grown per capture.
+#: Groups grown per capture.  Each is written as a candidate, so this also caps
+#: the pooled candidates.
 MAX_GROUPS = 4
 #: The confirmation an agreeing edge carries, by the fields it joins: the log
 #: of how much more often the pair agrees when both candidates are right than
 #: when one is wrong, on the pick suite's ``pool`` run (near/far 21/37 against
 #: 23/297, near/near 19/25 against 26/95, far/far 51/59 against 37/78),
 #: scaled so a near/far edge counts 1.  Same-field candidates share their
-#: field's bias, so their agreement is weaker evidence.
+#: field's bias, so their agreement is weaker evidence.  Measured again on
+#: relaxed members with the final adjustment they are 1, 0.38 and 0.34 and give
+#: no better groups (specs/core/geometry/seed-hypothesis-loop-measurements.md,
+#: "Every group of the pool as a candidate").
 WEIGHTS = {"fn": 1.0, "nn": 0.5, "ff": 0.3}
 
 

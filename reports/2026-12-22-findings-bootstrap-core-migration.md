@@ -108,6 +108,8 @@ and the plain solve.
 - Effort: small to change, medium to measure on every capture.
 - Risk: medium; the pool's groups and the pooled seed change.
 
+> _Status (2026-12-31): **Done** — every group the pool grows, at most four, is written as a `pooled` candidate. From the stored candidates of the fleet run, a pooled candidate is within the pass bars on 29 of 39 captures, where it was on 16 with the best group only and on 19 before the final adjustment. The weights measured again give no better groups and stay. The order of the groups still does not say which one is right, and no longer decides what is written. Branch `bootstrap-core-migration`._
+
 **The seed relaxation's spec names switches that do not exist**
 - Location: `specs/core/geometry/seed-relaxation.md` § "Determinism and options"; `scripts/seed_relax/__init__.py` (`Options`, `options`).
 - Problem: the spec says that the reconciliation, the hand-over and the depth reading each have a kill switch. `Options` has none of the three, and no environment variable turns one off. It also leaves out `stop_before_fill`, which skips the fill-in, the reconciliation and the hand-over.
