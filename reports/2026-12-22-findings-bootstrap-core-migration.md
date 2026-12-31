@@ -94,6 +94,20 @@ and the plain solve.
 - Effort: small.
 - Risk: none.
 
+**The passes read the zero residuals of points seen once as noise, and a lens release over them can end degenerate**
+- Location: `scripts/seed_relax/lens.py` (`rot_lens_ba`, `final_release`); `crates/sfmtool-core/src/geometry/bundle_adjust/inclusion/` (`median_noise`, the consensus start's lower quartile).
+- Problem: a point with one observation is that observation's ray, so its residual is zero at any poses. The noise level of the passes is read over every included observation, these among them, and the consensus start places them exactly and sets others aside, so their share of what is left grows each round. On 19 relaxed members of one capture, given to `final_release` in a separate measurement, 8 hold 12% to 16% of such observations, and on each of the 8 the passes end degenerate, at a noise level at its floor on the 7 where it was measured. Seven come back with the focal and the poses they went in with, and the release counts that as applied, since it reads only whether a residual is finite; the eighth is refused for having no finite residual. With those observations left out all 8 solve, and the focal moves by 1.6% to 17%. In a run the settling bar keeps small members on the perspective chart from the late release, so none of the 8 took it; on the fisheye chart it always runs. The final adjustment of a relaxed member leaves these observations out itself.
+- Proposed fix: leave the observations of points seen once out of both releases, and count a degenerate end as a refusal. Better, have the kernel's noise estimate skip an observation of a point with fewer than two included observations, which every caller of the passes would gain from.
+- Effort: small in the scripts; medium in the kernel, since every adjustment in passes has to be measured again.
+- Risk: medium; the released focals of small fisheye members change.
+
+**The seed relaxation's spec names switches that do not exist**
+- Location: `specs/core/geometry/seed-relaxation.md` § "Determinism and options"; `scripts/seed_relax/__init__.py` (`Options`, `options`).
+- Problem: the spec says that the reconciliation, the hand-over and the depth reading each have a kill switch. `Options` has none of the three, and no environment variable turns one off. It also leaves out `stop_before_fill`, which skips the fill-in, the reconciliation and the hand-over.
+- Proposed fix: state the options `Options` has.
+- Effort: small.
+- Risk: none.
+
 ## Hygiene
 
 **Two files of `scripts/seed_relax` are not in ruff's format, and the format and lint tasks do not cover `scripts/`**

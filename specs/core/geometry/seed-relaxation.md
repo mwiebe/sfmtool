@@ -474,15 +474,15 @@ ray.
 
 A point lands behind a camera when the observations that state it disagree, and
 that disagreement is usually one observation's: a revisit frame's wrong match
-puts the point behind itself while every other view of it agrees. The refusal is
-therefore read PER OBSERVATION. Where the observations that see the point behind
-them are a strict minority, they are dropped and the survivors are re-read; the
-point keeps the depth its agreeing views measured, and the observations it
-refused leave the member's admission. Nothing downstream reads them again: not
-the adjustment held between the bands, not the late release, not the final
-adjustment, and not the writer, so the released file states a point over the observations it was solved on and
-no others. Where they are not a minority the point is the bearing it always was
-and its observations stand.
+puts the point behind itself while every other view of it agrees. The refusal
+is therefore read PER OBSERVATION. Where the observations that see the point
+behind them are a strict minority, they are dropped and the survivors are
+re-read; the point keeps the depth its agreeing views measured, and the
+observations it refused leave the member's admission. Nothing downstream reads
+them again: not the adjustment held between the bands, not the late release,
+not the final adjustment, and not the writer, so the released file states a
+point over the observations it was solved on and no others. Where they are not
+a minority the point is the bearing it always was and its observations stand.
 
 The pass, and the per-ring estimation of the fill-in, are the point
 estimation operation with the relaxation's settings
@@ -498,17 +498,21 @@ poses were still off stays a bearing through every solve, holding the cameras
 that see it to a direction its rays do not agree on.
 
 This adjustment is [the passes](bundle-adjustment.md#the-passes) at their
-defaults, over the member's whole admission on the placed frames, with
-[free points crossing](bundle-adjustment.md#free-points-inverse-depth-and-the-storage-decision).
-The passes set observations and points aside at the noise level they measure,
-and read them again after each solve. The crossing solves each point in inverse
-depth and stores it as a position or as a bearing by its own observations, so a
-point marked wrongly no longer constrains the poses. The observations of a point
-seen once are left out: such a point is its own ray, so its residual is zero at
-any poses, and the passes would read those zeros into the noise level they set
-the other observations aside at. Either one alone leaves
-the poses off: with the marks held, the passes fit them to the bearings, and
-one plain solve with the points crossing still follows the mismatches.
+defaults, over the member's whole admission on the placed frames, with the
+[free
+points](bundle-adjustment.md#free-points-inverse-depth-and-the-storage-decision)
+crossing. The passes set observations and points aside at the noise level they
+measure, and read them again after each solve. The crossing solves each point
+in inverse depth and stores it as a position or as a bearing by its own
+observations, so a point marked wrongly no longer constrains the poses. A
+member that carries both errors needs both: with the marks held, the passes fit
+the poses to the bearings, and one plain solve with the points crossing still
+follows the mismatches.
+
+The observations of a point seen once are left out. Such a point is its own
+ray, so its residual is zero at any poses, and where a member holds many of
+them the passes read a noise level near zero, set every other observation aside
+at it and end degenerate.
 
 The lens is held because nothing after this stage reads it again, and a focal
 released here drifts on a member whose parallax does not fix it.
